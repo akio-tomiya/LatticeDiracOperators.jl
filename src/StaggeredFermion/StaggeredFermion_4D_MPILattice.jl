@@ -123,6 +123,28 @@ Base.size(x::StaggeredFermion_4D_MPILattice) =
 Base.length(x::StaggeredFermion_4D_MPILattice) =
     x.NC * x.NX * x.NY * x.NZ * x.NT
 
+"""
+    substitute_fermion!(field::StaggeredFermion_4D_MPILattice, values::AbstractVector)
+
+Load a replicated global, halo-free vector in `(color, x, y, z, t)` order
+and refresh halos. All ranks must supply the same vector and call together.
+GPU fields use bulk transfers through JACC.
+"""
+function substitute_fermion!(field::StaggeredFermion_4D_MPILattice, values::AbstractVector)
+    substitute_fermion!(GeneralFermion(field.f), values)
+    return field
+end
+
+"""
+    convert_to_normalvector(field::StaggeredFermion_4D_MPILattice)
+
+Collect the global interior on every rank in `(color, x, y, z, t)` order,
+matching `substitute_fermion!`. This operation is collective on the field's
+communicator and uses bulk host transfers for GPU fields.
+"""
+convert_to_normalvector(field::StaggeredFermion_4D_MPILattice) =
+    convert_to_normalvector(GeneralFermion(field.f))
+
 function Base.similar(x::StaggeredFermion_4D_MPILattice)
     return StaggeredFermion_4D_MPILattice(
         x.NC,

@@ -552,29 +552,63 @@ function set_verbose(verbose_level)
     return verbose
 end
 
+function _sparsematrix_basis!(field, j, basis)
+    clear_fermion!(field)
+    field[j] = 1
+    return field
+end
+
+_sparsematrix_column(field) = [field[i] for i in 1:length(field)]
+
+const _BulkSparseMatrixField = Union{
+    WilsonFermion_4D_MPILattice, StaggeredFermion_4D_MPILattice, GeneralFermion}
+
+function _sparsematrix_basis!(field::_BulkSparseMatrixField, j, basis)
+    basis[j] = 1
+    try
+        substitute_fermion!(field, basis)
+    finally
+        basis[j] = 0
+    end
+    return field
+end
+
+_sparsematrix_column(field::_BulkSparseMatrixField) = convert_to_normalvector(field)
+
+"""
+    construct_sparsematrix(D::Operator)
+
+Construct a host sparse matrix in the field's global, halo-free vector order.
+For distributed fields, all ranks must call collectively; every rank receives
+the complete matrix. LatticeMatrix-backed Wilson, staggered, and GeneralFermion
+fields use bulk transfers through JACC and the existing distributed gather
+operation, including on GPUs.
+"""
 function construct_sparsematrix(D::Operator) # D_ij = e_i D e_j
     NN, _ = size(D)
     mat_D = spzeros(ComplexF64, NN, NN)
     temps = get_temporaryvectors_forCG(D)
     temp1, it_temp1 = get_temp(temps)
-    temp2, it_temp2 = get_temp(temps)
-    #temp1 = get_temporaryvectors_forCG(D)[1]
-    #temp2 = get_temporaryvectors_forCG(D)[2]
-    boundarycondition = get_boundarycondition(D)
-    #println(boundarycondition, "boundarycondition")
-    for j = 1:NN
-        clear_fermion!(temp1)
-        temp1[j] = 1
-        set_wing_fermion!(temp1, boundarycondition)
-        #println(j, "\t", temp1[j])
-
-        mul!(temp2, D, temp1)
-        for i = 1:NN
-            mat_D[i, j] = temp2[i]
+    try
+        temp2, it_temp2 = get_temp(temps)
+        try
+            boundarycondition = get_boundarycondition(D)
+            basis = zeros(ComplexF64, NN)
+            for j = 1:NN
+                _sparsematrix_basis!(temp1, j, basis)
+                set_wing_fermion!(temp1, boundarycondition)
+                mul!(temp2, D, temp1)
+                column = _sparsematrix_column(temp2)
+                for i in eachindex(column)
+                    iszero(column[i]) || (mat_D[i, j] = column[i])
+                end
+            end
+        finally
+            unused!(temps, it_temp2)
         end
+    finally
+        unused!(temps, it_temp1)
     end
-    unused!(temps, it_temp1)
-    unused!(temps, it_temp2)
     return mat_D
 end
 

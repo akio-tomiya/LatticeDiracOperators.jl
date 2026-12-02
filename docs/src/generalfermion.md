@@ -20,7 +20,15 @@ owning rank updates its storage through JACC. Call `set_wing_fermion!(x)` after
 a sequence of component writes. Use bulk conversion/loading for dense tools
 instead of component loops.
 
-`eigensystem(A, x, radius, origin, z2!, randomize!; ...)` supports these fields.
+`construct_sparsematrix(D)` builds the complete host sparse matrix for an LDO
+operator. It uses bulk transfers for `GeneralFermion`, v1 Wilson, and v1
+staggered fields, including GPU and MPI storage. All ranks must call together;
+each receives the full global matrix. This is intended for small-lattice
+validation and explicit eigenvalue calculations. The vector order is
+`(color, column, x1, ..., xD)` for `GeneralFermion`,
+`(color, x, y, z, t, spin)` for Wilson, and `(color, x, y, z, t)` for staggered.
+
+`eigensystem(A, x, radius, origin, z2!, randomize!; ...)` supports `GeneralFermion` fields.
 The operator must provide `mul!` and its adjoint, and the randomization callbacks
 must produce consistent distributed fields. The method uses distributed JACC
 operator applications and vector algebra, with replicated dense moment matrices

@@ -1,5 +1,12 @@
 # Changes
 
+## v1.1.9
+
+- Construct sparse Dirac matrices from v1 Wilson and staggered fields using bulk vector transfers, preserving the historical global field ordering.
+- Add global vector import and export for staggered LatticeMatrix-backed fields through JACC and the existing MPI communication paths.
+- Return borrowed temporary fields even when sparse-matrix construction fails.
+- Add comparisons with legacy matrices, matrix-vector products, and spectra for both precisions and periodic/antiperiodic boundaries.
+
 ## v1.1.8
 
 - Honor custom RHMC spectral bounds for tabulated powers and orders. Use the
