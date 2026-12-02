@@ -28,7 +28,8 @@ validation and explicit eigenvalue calculations. The vector order is
 `(color, column, x1, ..., xD)` for `GeneralFermion`,
 `(color, x, y, z, t, spin)` for Wilson, and `(color, x, y, z, t)` for staggered.
 
-`eigensystem(A, x, radius, origin, z2!, randomize!; ...)` supports `GeneralFermion` fields.
+`eigensystem(A, x, radius, origin, z2!, randomize!; ...)` supports `GeneralFermion`
+and v1 Wilson fields on CPU, GPU, MPI, and GPU with MPI.
 The operator must provide `mul!` and its adjoint, and the randomization callbacks
 must produce consistent distributed fields. The method uses distributed JACC
 operator applications and vector algebra, with replicated dense moment matrices
@@ -37,6 +38,13 @@ and a host SVD. Its dense storage therefore scales with global vector size.
 relative singular-value truncation. Contour moments use coordinates centered
 at `origin` and scaled by the positive `radius`. Increasing the residual tolerance accepts
 less accurate eigenvectors and does not improve their accuracy.
+
+Contour solves seed shifted BiCG with the first contour system, including the
+conjugate shift in the adjoint operation. `epsCG` bounds the absolute squared
+true residual of each linear solve. Solutions whose recursive residual has
+drifted are corrected with independent residual solves. Nonconvergence or a
+breakdown that cannot be corrected raises an error; finite-precision BiCG is
+not guaranteed to converge for every operator and contour.
 
 LatticeDiracOperators does not provide a public LOBPCG solver. The unused,
 incomplete source prototype was removed in v1.1.6; `eigensystem` remains the

@@ -16,6 +16,7 @@ import LatticeMatrices
     include("rhmc_backends.jl")
     include("shiftedcg.jl")
     include("sakurai_sugiura_generalfermion.jl")
+    include("sakurai_sugiura_wilson.jl")
     include("gamma5_2d.jl")
     include("gamma5.jl")
     include("bicg_cleanup.jl")
