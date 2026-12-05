@@ -49,3 +49,18 @@ function convert_to_normalvector(field::WilsonFermion_4D_MPILattice)
     values = gather_and_bcast_matrix(field.f)
     return vec(permutedims(values, (1, 3, 4, 5, 6, 2)))
 end
+
+# Sakurai–Sugiura uses field operations without scalar device access. Halo
+# exchange is deferred until an operator application or a returned solution.
+function Base.zero(x::WilsonFermion_4D_MPILattice)
+    y = similar(x)
+    clear_fermion!(y; sethalo=true)
+    return y
+end
+_ss_load_vector!(x::WilsonFermion_4D_MPILattice, values) = substitute_fermion!(x, values)
+function _ss_axpby!(a, x::WilsonFermion_4D_MPILattice, b, y::WilsonFermion_4D_MPILattice)
+    axpby!(a, x.f, b, y.f)
+    return y
+end
+_ss_axpy!(a, x::WilsonFermion_4D_MPILattice, y::WilsonFermion_4D_MPILattice) = _ss_axpby!(a, x, 1, y)
+_ss_prepare!(x::WilsonFermion_4D_MPILattice) = set_wing_fermion!(x)

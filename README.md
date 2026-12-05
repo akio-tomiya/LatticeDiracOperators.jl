@@ -1,6 +1,6 @@
 # LatticeDiracOperators
 
-Version 1.1.8 fixes Wilson/Clover force and momentum scaling for non-unit `factor`, honors `eps_CG` in legacy staggered solvers, respects RHMC spectral bounds, handles zero modes in shifted RHMC solves, and improves AlgRemez failure diagnostics; see [changes.md](changes.md).
+Version 1.1.9 fixes sparse Dirac-matrix construction for v1 Wilson and staggered fields and stabilizes Sakurai–Sugiura contour solves, including v1 Wilson support on CPU, GPU, and MPI; see [changes.md](changes.md).
 
 [![CI](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://akio-tomiya.github.io/LatticeDiracOperators.jl/dev/)
@@ -734,6 +734,17 @@ a four-direction stencil:
 The callback force requires Enzyme. Built-in standard operators should use
 `Dirac_operator` and `FermiAction` directly unless a custom composition is
 needed.
+
+## Explicit sparse Dirac matrices
+
+`construct_sparsematrix(D)` builds a host sparse matrix for small-lattice
+checks and eigenvalue calculations. It supports v1 Wilson and staggered
+fields on CPU, GPU, MPI, and GPU+MPI through bulk field transfers. With MPI,
+every rank must call together and receives the complete global matrix.
+Wilson vectors use `(color, x, y, z, t, spin)` order; staggered vectors use
+`(color, x, y, z, t)` order. Halos are excluded. Use
+`substitute_fermion!(field, values)` and `convert_to_normalvector(field)` to
+load and collect vectors in these orders; these operations are also collective.
 
 ## RHMC spectral bounds and shifted solves
 

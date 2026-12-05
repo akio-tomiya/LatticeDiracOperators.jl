@@ -1266,87 +1266,140 @@ function reducedshiftedcg(
 
 end
 
-function shiftedbicg_2003(σ, A, b; maxsteps=3000, eps=1e-15, verboselevel=2)
+"""
+    shiftedbicg_2003(shifts, A, b; maxsteps=3000, eps=1e-15,
+                     verboselevel=2, seed_shift=nothing)
+
+Solve `(A + shifts[k]*I)x[k] = b` with shifted BiCG. By default, the first
+requested shift seeds the recurrence; `seed_shift` can select another seed.
+Using a contour system as the seed avoids an unrelated unshifted system
+converging before the contour systems in Sakurai–Sugiura calculations.
+`eps` bounds the absolute squared residual of every returned solution.
+"""
+function shiftedbicg_2003(σ, A, b; maxsteps=3000, eps=1e-15, verboselevel=2,
+    seed_shift=nothing)
+    return _shiftedbicg_2003(σ, A, b, true; maxsteps, eps, verboselevel, seed_shift)
+end
+
+function _shiftedbicg_2003(σ, A, b, refine; maxsteps, eps, verboselevel,
+    seed_shift=nothing)
+    isfinite(eps) && eps > 0 || throw(ArgumentError("eps must be finite and positive"))
+    maxsteps >= 0 || throw(ArgumentError("maxsteps must be nonnegative"))
+    all(isfinite, σ) || throw(ArgumentError("shifts must be finite"))
     N = length(σ)
-    btype = typeof(b)
+    vec_x = [zero(b) for _ in 1:N]
+    N == 0 && return vec_x
+    seed = isnothing(seed_shift) ? first(σ) : seed_shift
+    isfinite(seed) || throw(ArgumentError("seed_shift must be finite"))
+    shifts = σ .- seed
     q = zero(b)
-    x = zero(b)
-    r = deepcopy(b)
-    rt = deepcopy(b)
+    r = zero(b)
+    rt = zero(b)
+    _ss_axpby!(1, b, 0, r)
+    _ss_axpby!(1, b, 0, rt)
     u = zero(b)
     ut = zero(b)
-    vec_u = Vector{btype}(undef, N)
-    vec_x = Vector{btype}(undef, N)
-    for j = 1:N
-        vec_u[j] = zero(b)
-        vec_x[j] = zero(b)
-    end
-    ρkold = ones(ComplexF64, N)
-    ρk = ones(ComplexF64, N)
+    vec_u = [zero(b) for _ in 1:N]
     πkold = ones(ComplexF64, N)
     πk = ones(ComplexF64, N)
     πknew = ones(ComplexF64, N)
     ρold = 1
     αold = 1
-    residual = 0
+    residual = real(dot(r, r))
+    isfinite(residual) || throw(ArgumentError("source norm must be finite"))
+    if residual < eps
+        foreach(_ss_prepare!, vec_x)
+        return vec_x
+    end
+
+    # q is scratch only: checking true residuals must not change the recurrence.
+    function true_residual()
+        worst = 0.0
+        for k in 1:N
+            _ss_prepare!(vec_x[k])
+            mul!(q, A, vec_x[k])
+            _ss_axpy!(σ[k], vec_x[k], q)
+            _ss_axpy!(-1, b, q)
+            worst = max(worst, real(dot(q, q)))
+        end
+        return worst
+    end
+    function finish(step, reason)
+        actual = true_residual()
+        actual < eps && return vec_x
+        # Recursive residuals can lose accuracy before the solutions do. Correct
+        # only unconverged systems with their true residual as a fresh source.
+        # The correction uses independent BiCG, with no nested refinement.
+        if refine && step < maxsteps
+            rhs = zero(b)
+            for k in 1:N
+                _ss_prepare!(vec_x[k])
+                mul!(rhs, A, vec_x[k])
+                _ss_axpy!(σ[k], vec_x[k], rhs)
+                _ss_axpby!(1, b, -1, rhs)
+                if real(dot(rhs, rhs)) >= eps
+                    correction = _shiftedbicg_2003([σ[k]], A, rhs, false;
+                        maxsteps=maxsteps-step, eps=eps/4, verboselevel=0)
+                    _ss_axpy!(1, correction[1], vec_x[k])
+                end
+            end
+            actual = true_residual()
+            actual < eps && return vec_x
+        end
+        error("shifted BiCG $reason at step $step; maximum squared true residual = $actual")
+    end
+    breakdown(step, quantity) = finish(step, "breakdown ($quantity)")
 
     for i = 1:maxsteps
         ρ = dot(rt, r)
+        isfinite(ρ) && !iszero(ρ) || return breakdown(i, "rho")
         β = -ρ / ρold
+        isfinite(β) || return breakdown(i, "beta")
         _ss_axpby!(1, r, -β, u)
-        _ss_axpby!(1, rt, -β', ut)
+        _ss_axpby!(1, rt, -conj(β), ut)
         _ss_prepare!(u)
         mul!(q, A, u)
+        _ss_axpy!(seed, u, q)
         qrt = dot(rt, q)
+        isfinite(qrt) && !iszero(qrt) || return breakdown(i, "seed denominator")
         α = ρ / qrt
-        _ss_axpy!(α, u, x)
+        isfinite(α) && !iszero(α) || return breakdown(i, "alpha")
 
-
-        for k = 1:N
-            πknew[k] = (1 + α * σ[k]) * πk[k] + (α * β / αold) * (πkold[k] - πk[k])
+        # Check all scalar recurrences before modifying any shifted solution.
+        for k in 1:N
+            πknew[k] = (1 + α * shifts[k]) * πk[k] + (α * β / αold) * (πkold[k] - πk[k])
+            isfinite(πknew[k]) && !iszero(πknew[k]) || return breakdown(i, "shift denominator")
+        end
+        for k in 1:N
             βk = (πkold[k] / πk[k])^2 * β
             αk = (πk[k] / πknew[k]) * α
+            isfinite(βk) && isfinite(αk) || return breakdown(i, "shift coefficients")
             _ss_axpby!(1 / πk[k], r, -βk, vec_u[k])
             _ss_axpy!(αk, vec_u[k], vec_x[k])
         end
 
-
         _ss_axpy!(-α, q, r)
         _ss_prepare!(ut)
         mul!(q, A', ut)
-        _ss_axpy!(-α', q, rt)
+        _ss_axpy!(conj(seed), ut, q)
+        _ss_axpy!(-conj(α), q, rt)
         αold = α
         ρold = ρ
-
-        residual = dot(r, r)
-        # Each shifted residual is r / pi_k. Scalar/vector division computes
-        # a pseudoinverse and can hide the least-converged shifted system.
-        ρMAX = maximum(abs.(1 ./ πknew))^2
-        residual = residual * ρMAX
-
-        if verboselevel == 3
-            println("$i-th step: ", residual)
-        end
-
-        if abs(residual) < eps
-            if verboselevel >= 2
-                println("Converged at $i-th step. eps: $residual")
-                println("--------------------------------------")
+        residual = real(dot(r, r)) * maximum(abs2, 1 ./ πknew)
+        isfinite(residual) || return breakdown(i, "residual estimate")
+        verboselevel == 3 && println("$i-th step: ", residual)
+        if residual < eps
+            actual = true_residual()
+            if actual < eps
+                verboselevel >= 2 && println("Converged at $i-th step. Maximum squared true residual: $actual")
+                return vec_x
             end
-            foreach(_ss_prepare!, vec_x)
-            return vec_x
+            refine && return finish(i, "residual refinement failed")
         end
-
-        for k = 1:N
-            πkold[k] = πk[k]
-            πk[k] = πknew[k]
-        end
-
+        copyto!(πkold, πk)
+        copyto!(πk, πknew)
     end
-
-    error("bicg is not converged. The residual is $residual")
-
-
+    return finish(maxsteps, "did not converge")
 end
 
 

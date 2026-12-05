@@ -7,6 +7,8 @@ import LatticeMatrices
 @testset "LatticeDiracOperators.jl" begin
 
     include("public_api.jl")
+    include("sparsematrix.jl")
+    test_sparsematrix()
     include("wilson_sources.jl")
     test_wilson_sources()
     test_legacy_fermion_fixes()
@@ -14,6 +16,7 @@ import LatticeMatrices
     include("rhmc_backends.jl")
     include("shiftedcg.jl")
     include("sakurai_sugiura_generalfermion.jl")
+    include("sakurai_sugiura_wilson.jl")
     include("gamma5_2d.jl")
     include("gamma5.jl")
     include("bicg_cleanup.jl")

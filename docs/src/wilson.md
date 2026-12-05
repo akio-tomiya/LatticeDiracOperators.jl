@@ -174,3 +174,15 @@ Legacy domain-wall fields also accept
 `setvalue_fermion!(field, value, color, x, y, z, t, spin, fifth)`.
 Its coordinates follow the underlying legacy Wilson slice (local coordinates
 on legacy MPI fields); call `set_wing_fermion!` after component writes.
+
+## Contour eigensystems
+
+`eigensystem(D, source, radius, origin, z2!, randomize!; ...)` supports v1
+Wilson fields through JACC and the field's MPI communicator. `zero(source)`
+preserves the field geometry, precision, boundary phases, and communicator.
+Eigenvector loading uses bulk transfers in the Wilson order described above.
+For replicated random vectors, callbacks can call
+`substitute_fermion!(field, values)` with the same global values on every rank.
+All ranks must participate in the eigensystem call. See the
+[eigensystem guide](generalfermion.md#global-vectors-and-eigensystems) for
+solver tolerances, contour coordinates, and host memory requirements.

@@ -1,5 +1,16 @@
 # Changes
 
+## v1.1.9
+
+- Seed shifted BiCG with a requested shifted system, avoiding unstable unshifted seed recurrences in Wilson Sakurai–Sugiura contour solves.
+- Check every shifted solution against its true residual and correct recurrence drift with independent residual solves; report breakdowns explicitly instead of propagating NaNs.
+- Add zero initialization and bulk Sakurai–Sugiura eigenvector loading for v1 Wilson fields, with deferred halo exchange through JACC and existing MPI communication.
+- Add contour-spectrum regressions for legacy and v1 Wilson fields with three random seeds, default and stricter solver tolerances, and independently recomputed eigenpair residuals.
+- Construct sparse Dirac matrices from v1 Wilson and staggered fields using bulk vector transfers, preserving the historical global field ordering.
+- Add global vector import and export for staggered LatticeMatrix-backed fields through JACC and the existing MPI communication paths.
+- Return borrowed temporary fields even when sparse-matrix construction fails.
+- Add comparisons with legacy matrices, matrix-vector products, and spectra for both precisions and periodic/antiperiodic boundaries.
+
 ## v1.1.8
 
 - Honor custom RHMC spectral bounds for tabulated powers and orders. Use the
