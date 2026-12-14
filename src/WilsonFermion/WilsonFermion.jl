@@ -69,6 +69,7 @@ include("./WilsonFermion_4D_MPILattice.jl")
 
 include("./deprecated/WilsonFermion_4D_wing.jl")
 include("./deprecated/WilsonFermion_4D_nowing.jl")
+include("WilsonFermion_4D_Bridge.jl")
 include("./deprecated/WilsonFermion_4D_wing_Adjoint.jl")
 
 include("./deprecated/WilsonFermion_2D.jl")

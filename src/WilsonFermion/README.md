@@ -12,6 +12,65 @@ The v1 standard path is:
 Implementations outside this path are kept in `deprecated/` and are still
 included for public Julia API compatibility.
 
+## Bridge++ Wilson storage
+
+`WilsonFermion_4D_Bridge` represents a single four-spin Wilson field in
+standard Bridge++ Field_F order. It stores local sites without halos in
+a contiguous host array of `ComplexF64`. The logical Julia index order
+remains `b[color,x,y,z,t,spin]`. The underlying `bridge_buffer(b)` has
+the order `(color,spin,x,y,z,t)`, with x the fastest site coordinate.
+The conversion preserves the spin components and performs no basis change.
+Use a compatible gamma-matrix convention in the operator.
+
+```julia
+using Gaugefields, LatticeDiracOperators
+U = gauge_configuration((4, 4, 4, 8))
+x = Initialize_pseudofermion_fields(U[1], "Wilson")
+gauss_distribution_fermion!(x; seed=23)
+b = to_bridge(x)
+y = from_bridge(b, x)
+substitute_fermion!(b, x)
+substitute_fermion!(y, b)
+```
+
+`from_bridge(b, x)` allocates like the prototype, preserving its precision,
+halo and boundary phases where available. Omitting the prototype selects
+LatticeMatrices with its default Wilson boundary phases. Conversions copy
+the interior, remap MPI Cartesian ranks to the default Bridge++ x-fastest
+mapping, and refresh the destination halo. Use the same grid and communicator
+on all ranks. Local indexing and `size(b)` use local extents.
+`setindex_global!` accepts global coordinates. The constructor
+`WilsonFermion_4D_Bridge(3, nx, ny, nz, nt; PEs, comm)` takes global extents.
+Use `bridge_fermion(raw; owner, PEs, comm)` to wrap an existing standard
+buffer. Keep the owner and data alive at a fixed address.
+
+With the Bridge++ API in Gaugefields, a standard gauge link also selects
+this storage through `Initialize_pseudofermion_fields`. Use the same C
+wrapper session for gauge and spinor conversions. Configure MPI.jl with
+the same MPI library as the wrapper. The library selects the CPU or
+OpenACC layout.
+
+```julia
+B = to_bridge(U)
+dest = Initialize_pseudofermion_fields(B[1], "Wilson")
+ctx = BridgeContext(ENV["BRIDGE_C_LIBRARY"], B)
+try
+    to_bridge_native(b, ctx) do native
+        copy_bridge!(dest, native)
+        @assert bridge_buffer(dest) == bridge_buffer(b)
+        copy_bridge!(native, b)
+        restored = to_bridge(native)
+    end
+finally
+    close(ctx)
+end
+```
+
+The native field owns its data. The do-block releases it on exit.
+For longer lifetimes call `close(native)` explicitly before closing the
+session. Pass `bridge_handle(native)` to native C calls while it remains
+open. Use distinct source and destination handles.
+
 ## Wilson--clover
 
 For an MPILattice gauge field, the existing string/Dict API selects the

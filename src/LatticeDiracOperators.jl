@@ -47,6 +47,7 @@ import .Dirac_operators:
     Initialize_WilsonFermion,
     Initialize_4DWilsonFermion,
     WilsonFermion_4D_MPILattice,
+    WilsonFermion_4D_Bridge, bridge_fermion, bridge_buffer, to_bridge, from_bridge,
     StaggeredFermion_4D_MPILattice,
     DdagD_operator,
     solve_DinvX!,
@@ -108,6 +109,10 @@ include("./action/NHYPSmearedFermiAction.jl")
 
 export GeneralFermion, DdagDgeneral
 export WilsonFermion_4D_MPILattice, StaggeredFermion_4D_MPILattice
+export WilsonFermion_4D_Bridge, bridge_fermion, bridge_buffer, to_bridge, from_bridge
+@static if isdefined(Gaugefields, :BridgeNativeField)
+    export BridgeContext, BridgeNativeField, to_bridge_native, bridge_handle, copy_bridge!
+end
 export DomainwallFermion_5D_MPILattice,
     MobiusDomainwallFermion_5D_MPILattice
 export import_domainwall_physical_source!, solve_domainwall_physical_propagator!

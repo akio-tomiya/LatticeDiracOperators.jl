@@ -25,4 +25,13 @@ end
 @inline barrier(comm::MPI.Comm) = MPI.Barrier(comm)
 @inline broadcast!(value, root::Integer, comm::MPI.Comm) =
     MPI.Bcast!(value, root, comm)
+
+# Bridge++ uses x-fastest coordinates. MPI Cartesian ranks vary fastest in t.
+function LatticeDiracOperators.Dirac_operators._exchange_spinor!(out, input, f, coords, pack)
+    cart_rank = MPI.Cart_rank(f.cart, collect(coords))
+    bridge_rank = LinearIndices(f.dims)[(f.coords .+ 1)...] - 1
+    dest, source = pack ? (bridge_rank, cart_rank) : (cart_rank, bridge_rank)
+    MPI.Sendrecv!(input, out, f.cart; dest, source, sendtag=0, recvtag=0)
+    return nothing
+end
 end
