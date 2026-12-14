@@ -110,9 +110,10 @@ include("./action/NHYPSmearedFermiAction.jl")
 export GeneralFermion, DdagDgeneral
 export WilsonFermion_4D_MPILattice, StaggeredFermion_4D_MPILattice
 export WilsonFermion_4D_Bridge, bridge_fermion, bridge_buffer, to_bridge, from_bridge
-@static if isdefined(Gaugefields, :BridgeNativeField)
+@static if isdefined(Gaugefields, :BridgePP)
     export BridgeContext, BridgeNativeField, to_bridge_native, bridge_handle, copy_bridge!
-    include("WilsonFermion/BridgeSolver.jl")
+    include("BridgePP/fermionfields.jl")
+    include("BridgePP/solvers.jl")
 end
 export DomainwallFermion_5D_MPILattice,
     MobiusDomainwallFermion_5D_MPILattice

@@ -267,14 +267,3 @@ substitute_fermion!(b::WilsonFermion_4D_Bridge, x::WilsonFermion_4D_MPILattice) 
     _lattice_spinor!(b, x, true)
 substitute_fermion!(x::WilsonFermion_4D_MPILattice, b::WilsonFermion_4D_Bridge) =
     _lattice_spinor!(b, x, false)
-
-@static if isdefined(Gaugefields, :BridgeNativeField)
-    Gaugefields._bridge_location(x::WilsonFermion_4D_Bridge) = x
-    Gaugefields._bridge_kind(::WilsonFermion_4D_Bridge) = :spinor
-
-    function to_bridge(native::Gaugefields.BridgeNativeField{:spinor})
-        ctx = native.context
-        data = Array{ComplexF64}(undef, 3, 4, ctx.PN...)
-        return Gaugefields.copy_bridge!(bridge_fermion(data; ctx.PEs, ctx.comm), native)
-    end
-end

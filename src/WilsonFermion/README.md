@@ -47,12 +47,18 @@ buffer. Keep the owner and data alive at a fixed address.
 With the Bridge++ API in Gaugefields, a standard gauge link also selects
 this storage through `Initialize_pseudofermion_fields`. Use the same C
 wrapper session for gauge and spinor conversions. Configure MPI.jl with
-the same MPI library as the wrapper. The library selects the standard CPU, QXS or OpenACC layout.
+the same MPI library as the wrapper. The library selects the standard CPU,
+QXS or OpenACC layout. Pass the wrapper file explicitly on every context
+creation, including when attaching with `initialize=false`. Relative paths
+are resolved against the working directory. The internal
+`Gaugefields.BridgePP` module handles loading and all C calls. Standard
+spinor storage and conversion work without a wrapper.
 
 ```julia
 B = to_bridge(U)
 dest = Initialize_pseudofermion_fields(B[1], "Wilson")
-ctx = BridgeContext(ENV["BRIDGE_C_LIBRARY"], B)
+lib = "/path/to/libbridge_c.so"  # replace with the desired wrapper file
+ctx = BridgeContext(lib, B)
 try
     to_bridge_native(b, ctx) do native
         copy_bridge!(dest, native)
@@ -65,6 +71,8 @@ finally
 end
 ```
 
+Use `to_bridge_native(x, ctx)` directly for a Wilson spinor that supports
+`to_bridge(x)`. Passing an existing standard spinor avoids the staging copy.
 The native field owns its data. The do-block releases it on exit.
 For longer lifetimes call `close(native)` explicitly before closing the
 session. Pass `bridge_handle(native)` to native C calls while it remains
@@ -81,7 +89,8 @@ Bridge++ storage, or both can be native fields in the same context.
 using Gaugefields, LatticeDiracOperators, LinearAlgebra
 B, b = to_bridge(U), to_bridge(source)
 x = Initialize_pseudofermion_fields(B[1], "Wilson")
-ctx = BridgeContext(ENV["BRIDGE_C_LIBRARY"], B)
+lib = "/path/to/libbridge_c.so"  # replace with the desired wrapper file
+ctx = BridgeContext(lib, B)
 try
     @show bridge_solvers(ctx)
     to_bridge_native(B, ctx) do g
