@@ -47,8 +47,7 @@ buffer. Keep the owner and data alive at a fixed address.
 With the Bridge++ API in Gaugefields, a standard gauge link also selects
 this storage through `Initialize_pseudofermion_fields`. Use the same C
 wrapper session for gauge and spinor conversions. Configure MPI.jl with
-the same MPI library as the wrapper. The library selects the CPU or
-OpenACC layout.
+the same MPI library as the wrapper. The library selects the standard CPU, QXS or OpenACC layout.
 
 ```julia
 B = to_bridge(U)
@@ -70,6 +69,65 @@ The native field owns its data. The do-block releases it on exit.
 For longer lifetimes call `close(native)` explicitly before closing the
 session. Pass `bridge_handle(native)` to native C calls while it remains
 open. Use distinct source and destination handles.
+
+## Bridge++ Wilson solvers
+
+Use a C wrapper exposing `bridge_solver_create_native_ex`. A native gauge
+selects the context and backend. The solver owns its own copy of the links.
+Use `set_gauge!(s, g)` after updating `g`. Both spinors can use standard
+Bridge++ storage, or both can be native fields in the same context.
+
+```julia
+using Gaugefields, LatticeDiracOperators, LinearAlgebra
+B, b = to_bridge(U), to_bridge(source)
+x = Initialize_pseudofermion_fields(B[1], "Wilson")
+ctx = BridgeContext(ENV["BRIDGE_C_LIBRARY"], B)
+try
+    @show bridge_solvers(ctx)
+    to_bridge_native(B, ctx) do g
+        BridgeSolver(g; fermion=:Wilson, solver=:CGNR, kappa=0.07,
+                     maxiter=1000, tolerance=1e-12) do s
+            result = solve!(x, s, b)
+            @show result.converged result.residual result.nconv
+            result.converged || error("Wilson solve did not converge")
+        end
+    end
+finally
+    close(ctx)
+end
+```
+
+`mul!(y, s, x)` applies D. The default boundary is (1, 1, 1, -1).
+`solve!` solves D x = b and returns the relative Wilson residual. The
+meaning of `nconv` depends on the solver. On nonconvergence, x contains the
+last iterate. Explicitly close every solver and field outside do-blocks.
+
+The default `:BiCGStab` uses complex inner products. All backends also
+support `:CGNR`. The standard CPU build adds `:CGNE`, `:GMRES`,
+`:BiCGStab_L`, `:BiCGStab_DS_L`, and `:BiCGStab_IDS_L`. Set
+`krylov_dim` for the GMRES restart length (default 16) or L (default 2).
+QXS and OpenACC add `:BiCGStab_real` and mixed precision `:FBiCGStab`.
+For a native gauge `g` and native spinors `xn`, `bn`, use
+
+```julia
+BridgeSolver(g; kappa=0.07, solver=:FBiCGStab,
+             preconditioner=:MixedPrecision, inner_precision=Float32,
+             inner_solver=:BiCGStab, inner_maxiter=100, inner_tolerance=1e-4) do s
+    solve!(xn, s, bn)
+end
+```
+
+The inner solver can also be `:CGNR`. The outer solve uses Float64.
+QXS mixed precision requires each local x and y extent to be a multiple
+of four. `bridge_solvers(ctx)` returns supported combinations as named
+tuples that can be splatted into `BridgeSolver(g; kappa, config...)`.
+
+For MPI, use the same MPI implementation for Julia and Bridge++. Use
+MPI.COMM_WORLD and run the same operations in the same order on all ranks
+from the main thread. Pass identical solver settings and each rank's local
+fields. Bridge++ handles halo communication and global reductions. Close
+the context before finalizing MPI. If Julia started MPI, Julia retains
+responsibility for finalization.
 
 ## Wilson--clover
 
