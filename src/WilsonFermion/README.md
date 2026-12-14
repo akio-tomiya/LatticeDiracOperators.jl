@@ -28,13 +28,14 @@ U = gauge_configuration((4, 4, 4, 8))
 x = Initialize_pseudofermion_fields(U[1], "Wilson")
 gauss_distribution_fermion!(x; seed=23)
 b = to_bridge(x)
-y = from_bridge(b, x)
-substitute_fermion!(b, x)
-substitute_fermion!(y, b)
+y = similar(x)              # allocate a matching JuliaQCD spinor
+substitute_fermion!(y, b)    # copy the Bridge++ spinor into y
+substitute_fermion!(b, x)    # reuse b for another JuliaQCD-to-Bridge++ copy
 ```
 
-`from_bridge(b, x)` allocates like the prototype, preserving its precision,
-halo and boundary phases where available. Omitting the prototype selects
+`from_bridge(b, x)` is shorthand for the allocation and copy into `y`.
+Only `b` supplies values. The prototype `x` determines the storage type,
+precision, halo, process grid and boundary phases where available. Omitting the prototype selects
 LatticeMatrices with its default Wilson boundary phases. Conversions copy
 the interior, remap MPI Cartesian ranks to the default Bridge++ x-fastest
 mapping, and refresh the destination halo. Use the same grid and communicator
@@ -59,16 +60,13 @@ B = to_bridge(U)
 dest = Initialize_pseudofermion_fields(B[1], "Wilson")
 lib = "/path/to/libbridge_c.so"  # replace with the desired wrapper file
 ctx = BridgeContext(lib, B)
-try
-    to_bridge_native(b, ctx) do native
-        copy_bridge!(dest, native)
-        @assert bridge_buffer(dest) == bridge_buffer(b)
-        copy_bridge!(native, b)
-        restored = to_bridge(native)
-    end
-finally
-    close(ctx)
-end
+native = to_bridge_native(b, ctx)
+copy_bridge!(dest, native)
+@assert bridge_buffer(dest) == bridge_buffer(b)
+copy_bridge!(native, b)
+restored = to_bridge(native)
+close(native)
+close(ctx)
 ```
 
 Use `to_bridge_native(x, ctx)` directly for a Wilson spinor that supports
@@ -87,29 +85,36 @@ Bridge++ storage, or both can be native fields in the same context.
 
 ```julia
 using Gaugefields, LatticeDiracOperators, LinearAlgebra
-B, b = to_bridge(U), to_bridge(source)
-x = Initialize_pseudofermion_fields(B[1], "Wilson")
+rhs_bridge = to_bridge(source)
+solution_bridge = similar(rhs_bridge)
+clear_fermion!(solution_bridge)
 lib = "/path/to/libbridge_c.so"  # replace with the desired wrapper file
-ctx = BridgeContext(lib, B)
-try
-    @show bridge_solvers(ctx)
-    to_bridge_native(B, ctx) do g
-        BridgeSolver(g; fermion=:Wilson, solver=:CGNR, kappa=0.07,
-                     maxiter=1000, tolerance=1e-12) do s
-            result = solve!(x, s, b)
-            @show result.converged result.residual result.nconv
-            result.converged || error("Wilson solve did not converge")
-        end
-    end
-finally
-    close(ctx)
-end
+ctx = BridgeContext(lib, U)
+@show bridge_solvers(ctx)
+g = to_bridge_native(U, ctx)
+solver = BridgeSolver(g; fermion=:Wilson, solver=:CGNR, kappa=0.07,
+                      maxiter=1000, tolerance=1e-12)
+result = solve!(solution_bridge, solver, rhs_bridge)
+close(solver)
+close(g)
+close(ctx)
+
+@show result.converged result.residual result.nconv
+result.converged || error("Wilson solve did not converge")
+solution = similar(source)
+substitute_fermion!(solution, solution_bridge)
 ```
 
-`mul!(y, s, x)` applies D. The default boundary is (1, 1, 1, -1).
-`solve!` solves D x = b and returns the relative Wilson residual. The
-meaning of `nconv` depends on the solver. On nonconvergence, x contains the
-last iterate. Explicitly close every solver and field outside do-blocks.
+`solve!` writes the solution of D x = b into `solution_bridge`. The returned
+`result` reports convergence, the relative Wilson residual and `nconv`,
+whose meaning depends on the solver. If the solver fails to converge,
+`solution_bridge` holds the last iterate. The copy into `solution` uses only
+Julia-owned storage, so it can run after closing the context.
+
+Close handles in reverse order of creation. If an exception interrupts
+the example, close any remaining open handles before reusing the library.
+`mul!(y, s, x)` applies D with an open solver. The default boundary is
+(1, 1, 1, -1).
 
 The default `:BiCGStab` uses complex inner products. All backends also
 support `:CGNR`. The standard CPU build adds `:CGNE`, `:GMRES`,
