@@ -16,16 +16,19 @@ no C compiler or Bridge++ library.
 Use an existing Bridge++ build directory containing `libbridge.a`, `make.inc`
 and `include/bridge/`. The archive must contain position-independent code
 (`-fPIC`) for the selected backend. Use the MPI, OpenMP, SU(3) and
-standard C++ complex settings of the supplied build script. Keep the compiler and MPI environment
-used to build it. The wrapper reads the build configuration and links the
+standard C++ complex settings of the supplied build script. Keep the
+compiler and MPI environment used to build it. The wrapper reads the build configuration and links the
 archive into the shared library. It never runs Make inside the supplied tree.
 
 ```julia
 using Gaugefields, LatticeDiracOperators
 
 bridge = "/absolute/path/to/BridgePP/build"
-lib = LatticeDiracOperators.build_bridge_wrapper(bridge; backend=:cpu)
-println(lib)
+root = joinpath(homedir(), "bridge-libs")
+lib = LatticeDiracOperators.build_bridge_wrapper(bridge; backend=:cpu, build_root=root)
+println(lib)            # Absolute path for BridgeContext(lib, U)
+println(basename(lib))  # libbridge_ldo.so
+@assert isfile(lib)
 ```
 
 To build Bridge++ from source first, replace the `bridge = ...` line with
@@ -42,6 +45,47 @@ to `build_bridge` for H100. Both functions accept `build_root`. By default,
 each creates a separate temporary directory that persists after Julia exits.
 Choose a fresh root for a new archive. Reuse the directory returned by
 `build_bridge` to rebuild wrappers without recompiling Bridge++.
+
+### Select the compiler and flags
+
+Both compiler options are optional. For a CPU build on the execution host,
+use the MPI C++ driver on PATH or supply its absolute path.
+
+```julia
+bridge = Gaugefields.build_bridge(
+    "/absolute/path/to/BridgePP";
+    backend=:cpu,
+    cxx="mpic++",
+    cxxflags="-O3 -march=native -fopenmp -fPIC",
+    jobs=16,
+)
+```
+
+`cxxflags` replaces the backend defaults. Use a space-separated string
+of compiler options without shell quoting or Make expressions. The build
+adds `-fPIC` when omitted. For cross-compilation choose an explicit target
+architecture. For OpenACC include the GPU target in custom flags, for
+example `-O3 -std=c++14 -mp -acc -gpu=cc90 -fPIC`. The `gpu_arch` keyword
+applies to the default flags.
+
+Bridge++ records the compiler and flags in `make.inc`. Both wrapper builds
+reuse those settings. Keep the same MPI modules loaded. With Open MPI,
+`mpic++ --showme:command` reports the underlying compiler. The GPU backend
+sets `OMPI_CXX=nvc++`. For the equivalent Make source build, export
+`BRIDGE_CXX` and `BRIDGE_CXXFLAGS` before `make bridge`. Choose a fresh
+`BUILD_ROOT` when changing compiler settings.
+
+### Reuse the wrapper in another Julia session
+
+With an explicit `build_root`, the file is stored under the selected backend.
+Use the path printed above, or reconstruct it for the CPU example once you
+have a gauge configuration `U`. This step runs no compiler.
+
+```julia
+lib = joinpath(homedir(), "bridge-libs", "cpu", "libbridge_ldo.so")
+@assert isfile(lib)
+ctx = BridgeContext(lib, U)
+```
 
 ## Link an existing archive with Make
 

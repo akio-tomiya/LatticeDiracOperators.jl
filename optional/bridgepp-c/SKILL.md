@@ -22,6 +22,9 @@ path to Julia for the entire process.
    Use the same MPI implementation for the compiler, launcher and MPI.jl.
    On NVIDIA nodes check `OMPI_CXX=nvc++ mpic++ --showme`, `GPU_ARCH`
    and the device visibility for each local rank.
+   For a custom compiler, set `BRIDGE_CXX` and `BRIDGE_CXXFLAGS` before
+   building the archive or pass `cxx` and `cxxflags` to `Gaugefields.build_bridge`.
+   Confirm the compiler settings in `make.inc` before linking the wrapper.
 4. Run the commands below on a compatible execution host. Run the
    two-rank checks when two ranks are available.
 

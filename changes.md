@@ -23,7 +23,9 @@
 - Link an existing unmodified Bridge++ build with
   `LatticeDiracOperators.build_bridge_wrapper(bridge)`. For a fresh archive
   run `bridge = Gaugefields.build_bridge(source)` first. Pass the same
-  `backend` to both functions. No Bridge++ source changes are required.
+  `backend` to both functions. The wrapper reuses the compiler and flags
+  selected with `cxx` and `cxxflags` in `Gaugefields.build_bridge`.
+  No Bridge++ source changes are required.
 - Keep standard CPU iteration and convergence control in this wrapper to
   return on iteration exhaustion. Use Bridge++ operators and field arithmetic.
   QXS and OpenACC use Bridge++ ASolver classes. Compose the OpenACC Clover

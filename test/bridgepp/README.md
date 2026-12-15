@@ -26,6 +26,11 @@ To test compilation separately, run `julia test_build.jl /path/to/build cpu`.
 Supply a Bridge++ source directory instead to include the upstream build.
 The test builds both wrappers, checks their ABI versions and verifies that
 the input archive and configuration timestamps stay unchanged.
+To check compiler selection and automatic PIC flags, run
+
+```sh
+julia test_build.jl /path/to/BridgePP cpu mpicxx "-O2 -std=gnu++14 -fopenmp"
+```
 
 The serial test lets the wrapper initialize MPI. The Wilson test builds
 the right-hand side with the Julia operator and checks the solution error
