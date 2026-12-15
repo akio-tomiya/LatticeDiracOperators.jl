@@ -41,7 +41,8 @@ number of measured trajectories. The script discards one short warm-up
 proposal. Both paths use the same hot SU(3) links, momentum, pseudofermion
 noise and acceptance draw. The order alternates between trajectories.
 The Julia path uses LatticeMatrices and CG. The other path uses Bridge++
-BiCGStab for the inversions and Julia for all other HMC operations.
+BiCGStab for the inversions and Bridge++ for D† and the fermion force.
+Julia handles the gauge action, integration, noise and acceptance on both paths.
 
 Both paths use the plaquette action at β = 5.5, two unsmeared Wilson
 flavors at κ = 0.08, and antiperiodic temporal fermion boundaries. A

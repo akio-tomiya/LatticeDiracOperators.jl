@@ -2,6 +2,10 @@ BRIDGE_FERMION_1 {
   global:
     bridge_fermion_abi_version;
     bridge_fermion_create;
+    bridge_staggered_create;
+    bridge_apply_adjoint;
+    bridge_apply_normal;
+    bridge_fermion_force;
     bridge_fermion_write;
     bridge_fermion_read;
     bridge_fermion_destroy;
@@ -11,6 +15,7 @@ BRIDGE_FERMION_1 {
     bridge_solver_set_gauge_field_g;
     bridge_apply;
     bridge_solve;
+    bridge_solve_adjoint;
     bridge_solver_supported;
     bridge_solver_create_native_ex;
     bridge_fermion_supported;

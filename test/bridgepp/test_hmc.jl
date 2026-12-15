@@ -7,24 +7,28 @@ function max_link_difference(U, V)
     return MPI.Allreduce(maximum(abs, diff), max, MPI.COMM_WORLD)
 end
 
-function check_wilson_md(lib)
-    (; U, noise, pf, gauge, kappa) = wilson_system(4)
+function check_wilson_md(ctx, system, clover)
+    (; U, noise, pf, gauge, kappa) = system
+    opts = clover ? (; fermion=:Clover, csw=1.2, solver=:CG) : (; fermion=:Wilson, solver=:BiCGStab)
     initial, reference = map(similar, U), map(similar, U)
     copy_configuration!(initial, U)
     copy_configuration!(reference, U)
-    ctx = BridgeContext(lib, U)
     links = to_bridge_native(U, ctx)
-    solver = BridgeSolver(links; kappa, tolerance=1e-12)
+    solver = BridgeSolver(links; kappa, tolerance=1e-12, opts...)
     action = BridgePseudofermionMDAction(pf, links, solver)
     refresh_pseudofermion!(action, U, noise; seed=UInt64(23))
 
-    BridgeSolver(links; kappa, fermion=:Clover, csw=1.2) do wrong
+    phi = copy(bridge_buffer(to_bridge(pf.pseudofermion)))
+    refresh_pseudofermion!(pf, U, noise; seed=UInt64(23))
+    @test phi ≈ bridge_buffer(to_bridge(pf.pseudofermion)) rtol=1e-12
+    substitute_fermion!(pf.pseudofermion, bridge_fermion(phi; PEs=ctx.PEs, comm=ctx.comm))
+    BridgeSolver(links; kappa, fermion=:Clover, csw=0.9) do wrong
         @test_throws ArgumentError BridgePseudofermionMDAction(pf, links, wrong)
     end
-    BridgeSolver(links; kappa=0.09) do wrong
+    BridgeSolver(links; kappa=0.09, opts...) do wrong
         @test_throws ArgumentError BridgePseudofermionMDAction(pf, links, wrong)
     end
-    BridgeSolver(links; kappa, boundary=(1, 1, 1, 1)) do wrong
+    BridgeSolver(links; kappa, boundary=(1, 1, 1, 1), opts...) do wrong
         @test_throws ArgumentError BridgePseudofermionMDAction(pf, links, wrong)
     end
     for (key, value) in (("Donly", true), ("factor", 2.0))
@@ -34,7 +38,7 @@ function check_wilson_md(lib)
         @test_throws ArgumentError BridgePseudofermionMDAction(other, links, solver)
     end
     if any(c -> c.solver == :BiCGStab_real, bridge_solvers(ctx))
-        BridgeSolver(links; kappa, maxiter=1, tolerance=1e-14) do short
+        BridgeSolver(links; kappa, maxiter=1, tolerance=1e-14, opts...) do short
             bad = BridgePseudofermionMDAction(pf, links, short)
             w = md_action_workspace(bad, U)
             @test_throws ErrorException md_potential(bad, U, w)
@@ -53,7 +57,7 @@ function check_wilson_md(lib)
     @test isapprox(h.delta_hamiltonian, hr.delta_hamiltonian; atol=1e-7, rtol=0)
     link_error = max_link_difference(U, reference)
     @test link_error < 1e-8
-    @test action.solves == 10
+    @test action.solves == (clover ? 6 : 10)
 
     back = md_driver(U, actions; steps=4, trajectory_length=-0.1)
     md_trajectory!(U, p, back; diagnostics=false)
@@ -67,10 +71,13 @@ function check_wilson_md(lib)
     close(solver)
     @test_throws ArgumentError BridgePseudofermionMDAction(pf, links, solver)
     close(links)
-    close(ctx)
 end
 
 MPI.Initialized() || MPI.Init()
-@testset "Bridge++ Wilson MD" begin
-    check_wilson_md(only(ARGS))
+@testset "Bridge++ Wilson and Wilson-Clover MD" begin
+    system = wilson_system(4)
+    ctx = BridgeContext(only(ARGS), system.U)
+    check_wilson_md(ctx, system, false)
+    check_wilson_md(ctx, wilson_system(4; csw=1.2), true)
+    close(ctx)
 end

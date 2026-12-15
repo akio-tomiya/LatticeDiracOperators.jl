@@ -3,7 +3,7 @@ import JACC
 JACC.@init_backend
 using MPI, Gaugefields, LatticeDiracOperators, Random
 
-function wilson_system(L; kappa=0.08, beta=5.5)
+function wilson_system(L; kappa=0.08, beta=5.5, csw=nothing)
     grid = (1, 1, 1, MPI.Comm_size(MPI.COMM_WORLD))
     U = gauge_configuration((L, L, L, L); process_grid=grid, halo=1,
                             start=:hot, seed=31, verbose=0)
@@ -12,6 +12,10 @@ function wilson_system(L; kappa=0.08, beta=5.5)
         "Dirac_operator" => "Wilson", "κ" => kappa, "method_CG" => "cg",
         "eps_CG" => 1e-24, "MaxCGstep" => 2000, "verbose_level" => 0,
     )
+    if !isnothing(csw)
+        parameters["Dirac_operator"] = "WilsonClover"
+        parameters["cSW"] = csw
+    end
     D = Dirac_operator(U, noise, parameters)
     pf = PseudofermionMDAction(FermiAction(D, Dict("Nf" => 2)), similar(noise))
     gauge = GaugeAction(U)
@@ -27,17 +31,19 @@ function wilson_driver(U, gauge, fermion; steps=50, trajectory_length=1.0)
     return md_driver(U, actions; steps, trajectory_length, integrator)
 end
 
-function wilson_chain(lib, L=12, trajectories=1)
+function wilson_chain(lib, L=12, trajectories=1; csw=nothing, method=:BiCGStab)
     comm = MPI.COMM_WORLD
     root = MPI.Comm_rank(comm) == 0
     rng = MersenneTwister(2026)
-    (; U, noise, pf, gauge, kappa) = wilson_system(L)
+    (; U, noise, pf, gauge, kappa) = wilson_system(L; csw)
     saved = map(similar, U)
     p = gaussian_momenta(U; seed=UInt64(42))
 
     ctx = BridgeContext(lib, U)
     links = to_bridge_native(U, ctx)
-    solver = BridgeSolver(links; kappa, solver=:BiCGStab, tolerance=1e-12)
+    family = isnothing(csw) ? :Wilson : :Clover
+    solver = BridgeSolver(links; kappa, fermion=family, csw=something(csw, 0.0),
+                          solver=method, tolerance=1e-12)
     fermion = BridgePseudofermionMDAction(pf, links, solver)
     driver = wilson_driver(U, gauge, fermion)
 

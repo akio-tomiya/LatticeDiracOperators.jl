@@ -11,7 +11,7 @@ end
 const C = LatticeDiracOperators.Communication
 const D = LatticeDiracOperators.Dirac_operators
 
-@testset "Bridge++ Wilson spinors" begin
+@testset "Bridge++ Wilson and staggered spinors" begin
     comm = C.prepare_communicator(C.default_communicator())
     n = C.comm_size(comm)
     grid = n == 4 ? (2, 2, 1, 1) : (1, 1, 1, n)
@@ -45,7 +45,19 @@ const D = LatticeDiracOperators.Dirac_operators
     z = Initialize_pseudofermion_fields(U[1], "Wilson")
     @test z isa WilsonFermion_4D_Bridge
     @test z.PN == pn && z.coords == coords && iszero(bridge_buffer(z))
+    staggered = Initialize_pseudofermion_fields(U[1], "staggered")
+    @test staggered isa StaggeredFermion_4D_Bridge
+    @test size(bridge_buffer(staggered)) == (3, 1, pn...)
+    one = copy(raw[:, 1:1, :, :, :, :])
+    st = bridge_fermion(one; PEs=grid, comm)
+    @test bridge_buffer(st) === one
+    @test st[2, 2, 1, 1, 2, 1] == one[2, 1, 2, 1, 1, 2]
+    @test bridge_buffer(to_bridge(from_bridge(st))) == one
     for singleprecision in (false, true)
+        sx = StaggeredFermion_4D_MPILattice(3, dims...; PEs=grid, comm, singleprecision)
+        sy = from_bridge(st, sx)
+        @test typeof(sy) == typeof(sx)
+        @test bridge_buffer(to_bridge(sy)) == one
         x = WilsonFermion_4D_MPILattice(3, dims...; PEs=grid, comm, singleprecision)
         y = from_bridge(b, x)
         @test typeof(y) == typeof(x)

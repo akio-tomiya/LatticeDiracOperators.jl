@@ -46,6 +46,7 @@ for the distinction between standard storage and a native solve.
 
 ```@docs
 WilsonFermion_4D_Bridge
+StaggeredFermion_4D_Bridge
 bridge_fermion
 LatticeDiracOperators.build_bridge_wrapper
 BridgeNativeFermion

@@ -7,9 +7,10 @@ require_fermions(ctx) = require_api(ctx, :bridge_fermion_abi_version, 1,
 function create_fermion(ctx, data)
     require_fermions(ctx)
     out = Ref{Ptr{Cvoid}}(C_NULL)
-    rc = ccall(symbol(ctx, :bridge_fermion_create), Cint,
+    name = size(data, 2) == 1 ? :bridge_staggered_create : :bridge_fermion_create
+    rc = ccall(symbol(ctx, name), Cint,
         (Ref{Ptr{Cvoid}}, Ptr{ComplexF64}, Csize_t), out, data, sizeof(data))
-    check_status(rc, :bridge_fermion_create)
+    check_status(rc, name)
     ctx.handles += 1
     return out[]
 end
@@ -20,12 +21,12 @@ function destroy_fermion(ctx, handle)
     ctx.handles -= 1
 end
 
-fermion_id(name) = name === :Wilson ? 0 : name in (:Clover, :WilsonClover) ? 1 : -1
+fermion_id(name) = name === :Staggered ? 2 : name === :Wilson ? 0 : name in (:Clover, :WilsonClover) ? 1 : -1
 preconditioner_id(p) = p === :none ? 0 : p === :MixedPrecision ? 1 : p === :EvenOdd ? 2 : -1
 
 # Match BridgeMethod and BridgeSolverOptions in bridge_fermion_c.h.
 const solver_methods = (:BiCGStab, :CGNR, :CGNE, :GMRES, :BiCGStab_L,
-                        :BiCGStab_DS_L, :BiCGStab_IDS_L, :BiCGStab_real, :FBiCGStab)
+                        :BiCGStab_DS_L, :BiCGStab_IDS_L, :BiCGStab_real, :FBiCGStab, :CG)
 method_id(name) = Cint(something(findfirst(isequal(name), solver_methods), 0) - 1)
 count_arg(n) = n isa Integer && 0 <= n <= typemax(Cint) ? Cint(n) : Cint(-1)
 
@@ -68,14 +69,18 @@ function set_solver_gauge!(ctx, solver, gauge)
     check_status(rc, :bridge_solver_set_gauge_native)
 end
 
-function apply_operator!(ctx, solver, dst, src)
-    name = dst isa Ptr ? :bridge_apply_native : :bridge_apply
+function fermion_force!(ctx, solver, force, x)
+    rc = ccall(symbol(ctx, :bridge_fermion_force), Cint,
+               (Ptr{Cvoid}, Ptr{ComplexF64}, Csize_t, Ptr{ComplexF64}), solver, force, sizeof(force), x)
+    check_status(rc, :bridge_fermion_force)
+end
+
+function apply_operator!(ctx, solver, dst, src, name=dst isa Ptr ? :bridge_apply_native : :bridge_apply)
     rc = ccall(symbol(ctx, name), Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}), solver, dst, src)
     check_status(rc, name)
 end
 
-function solve_system!(ctx, solver, dst, src)
-    name = dst isa Ptr ? :bridge_solve_native : :bridge_solve
+function solve_system!(ctx, solver, dst, src, name=dst isa Ptr ? :bridge_solve_native : :bridge_solve)
     residual, nconv = Ref{Cdouble}(), Ref{Cint}()
     rc = ccall(symbol(ctx, name), Cint,
         (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ref{Cdouble}, Ref{Cint}),

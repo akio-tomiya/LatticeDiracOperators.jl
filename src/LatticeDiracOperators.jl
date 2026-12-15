@@ -47,7 +47,7 @@ import .Dirac_operators:
     Initialize_WilsonFermion,
     Initialize_4DWilsonFermion,
     WilsonFermion_4D_MPILattice,
-    WilsonFermion_4D_Bridge, bridge_fermion, bridge_buffer, to_bridge, from_bridge,
+    WilsonFermion_4D_Bridge, StaggeredFermion_4D_Bridge, bridge_fermion, bridge_buffer, to_bridge, from_bridge,
     StaggeredFermion_4D_MPILattice,
     DdagD_operator,
     solve_DinvX!,
@@ -109,7 +109,7 @@ include("./action/NHYPSmearedFermiAction.jl")
 
 export GeneralFermion, DdagDgeneral
 export WilsonFermion_4D_MPILattice, StaggeredFermion_4D_MPILattice
-export WilsonFermion_4D_Bridge, bridge_fermion, bridge_buffer, to_bridge, from_bridge
+export WilsonFermion_4D_Bridge, StaggeredFermion_4D_Bridge, bridge_fermion, bridge_buffer, to_bridge, from_bridge
 export BridgeContext, BridgeNativeGaugefield, BridgeNativeFermion, to_bridge_native, bridge_handle, copy_bridge!
 include("BridgePP/build.jl")
 include("BridgePP/capi.jl")

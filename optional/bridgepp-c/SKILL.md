@@ -1,6 +1,6 @@
 ---
 name: bridgepp-fermion-c
-description: Build and verify the optional Bridge++ C interface for Wilson and Clover operators, fermion fields and solvers in LatticeDiracOperators.jl.
+description: Build and verify the optional Bridge++ C interface for Wilson, Wilson-Clover and staggered operators, fermion fields and solvers in LatticeDiracOperators.jl.
 ---
 
 # Build the combined Bridge++ library
@@ -53,6 +53,8 @@ JACC and MPI. Use a fresh process for each test.
 julia ../../examples/bridgepp/wilson_solver.jl "$lib"
 julia ../../test/bridgepp/test_clover.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_clover.jl "$lib"
+mpirun -n 2 julia ../../test/bridgepp/test_normal.jl "$lib"
+mpirun -n 2 julia ../../test/bridgepp/test_hmc.jl "$lib"
 ```
 
 Report the absolute library path for `BridgeContext(lib, U)`, backend,

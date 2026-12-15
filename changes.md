@@ -4,13 +4,14 @@
 
 - Require Gaugefields.jl v1.1.18 or later in the v1 series. Add an optional
   combined gauge and fermion wrapper for unmodified Bridge++ builds.
-- Add standard `Field_F` storage and conversions between Julia Wilson
-  spinors and native CPU, QXS and NVIDIA OpenACC fields.
-- Call Bridge++ solvers directly for Wilson and Wilson-Clover with even-odd
+- Add standard Wilson and staggered spinors and conversions between Julia
+  and native CPU, QXS and NVIDIA OpenACC fields.
+- Call Bridge++ solvers for Wilson, Wilson-Clover and staggered fields with even-odd
   preconditioning and full-system residual checks. Standard CPU solvers in
   Bridge++ 2.1.3 terminate the process on iteration exhaustion.
-- Add `BridgeDiracOperator` for D, D†, D†D and multiple right-hand sides.
-- Add `BridgePseudofermionMDAction` for unsmeared two-flavor Wilson HMC.
+- Add `BridgeDiracOperator` for D, D†, D†D, direct CG on D†D and multiple sources.
+- Add `BridgePseudofermionMDAction` for unsmeared two-flavor Wilson and
+  Wilson-Clover HMC with Bridge++ fermion forces.
 - Add a [Bridge++ guide](optional/bridgepp-c/bridge.md),
   [examples](examples/bridgepp/), [integration tests](test/bridgepp/)
   and [benchmarks](benchmark/bridgepp/). Native tests remain opt-in.

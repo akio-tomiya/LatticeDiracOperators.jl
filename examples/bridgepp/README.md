@@ -1,4 +1,4 @@
-# Wilson spinors and Bridge++ solvers
+# Bridge++ fermion examples
 
 Run these examples from the repository root. The conversion example only
 uses Julia packages and needs no MPI or Bridge++ installation.
@@ -27,6 +27,7 @@ julia examples/bridgepp/wilson_solver.jl "$lib"
 julia examples/bridgepp/wilson_operator.jl "$lib"
 julia examples/bridgepp/solver_reuse.jl "$lib"
 mpirun -n 2 julia examples/bridgepp/wilson_hmc.jl "$lib" 12 3
+mpirun -n 2 julia examples/bridgepp/clover_hmc.jl "$lib" 12 3
 ```
 
 - [Wilson solve](wilson_solver.jl) constructs a known solution, forms the
@@ -39,6 +40,8 @@ mpirun -n 2 julia examples/bridgepp/wilson_hmc.jl "$lib" 12 3
   after the library path. Defaults are 12 sites per direction and one
   trajectory. Each rank uses the same Metropolis draw. A rejected proposal
   restores the last accepted gauge field.
+- [Wilson-Clover HMC](clover_hmc.jl) uses the same trajectory parameters
+  with cSW = 1.2, direct Bridge++ CG on D†D and the Bridge++ Clover force.
 
 The MPI examples partition the time direction. Choose a rank count that
 divides its extent. See the [Bridge++ guide](../../optional/bridgepp-c/bridge.md)

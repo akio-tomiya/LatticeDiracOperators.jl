@@ -135,6 +135,7 @@ end
 include("./AbstractFermions.jl")
 include("./StaggeredFermion/StaggeredFermion.jl")
 include("./WilsonFermion/WilsonFermion.jl")
+include("./StaggeredFermion/StaggeredFermion_4D_Bridge.jl")
 include("./DomainwallFermion/DomainwallFermion.jl")
 include("./MobiusDomainwallFermion/MobiusDomainwallFermion.jl")
 include("./GeneralizedDomainwallFermion/GeneralizedDomainwallFermion.jl")

@@ -2,11 +2,18 @@ import LinearAlgebra: mul!
 
 export BridgeSolver, bridge_solvers, solve!, set_gauge!
 
-"""Collectively query the solver configurations for the selected operator and local lattice."""
-function bridge_solvers(ctx::BridgeContext; fermion=:Wilson)
+"""
+    bridge_solvers(ctx; fermion=:Wilson, system=:D)
+
+Query solver configurations for the local lattice collectively. Use
+`system=:DdagD` for the direct normal-equation CG solver.
+"""
+function bridge_solvers(ctx::BridgeContext; fermion=:Wilson, system=:D)
+    system in (:D, :DdagD) || throw(ArgumentError("expected :D or :DdagD"))
     BridgeFermionAPI.require_fermions(ctx)
     configs = NamedTuple[]
     for method in BridgeFermionAPI.solver_methods
+        (method === :CG) == (system === :DdagD) || continue
         for (p, inner) in ((:none, nothing), (:EvenOdd, nothing),
                            (:MixedPrecision, :BiCGStab), (:MixedPrecision, :CGNR))
             BridgeFermionAPI.solver_supported(ctx, fermion, method, p, inner) || continue
@@ -20,7 +27,9 @@ end
     BridgeSolver(gauge; kappa, fermion=:Wilson, csw=0.0, solver=:BiCGStab, maxiter=1000,
                  tolerance=1e-12, boundary=(1,1,1,-1), preconditioner=:none, ...)
 
-Use `fermion=:Clover` with `csw` for Wilson-Clover. Select `preconditioner=:EvenOdd`
+Use `fermion=:Clover` with `csw` for Wilson-Clover or `fermion=:Staggered`
+with `mass` in place of `kappa`. Choose `solver=:CG` for D†D and use
+`bridge_solvers(ctx; fermion, system=:D)` for solves of D. Select `preconditioner=:EvenOdd`
 for a Schur complement solve with full-field reconstruction.
 Own a solver and a copy of a native gauge field. Use the same settings on
 all ranks. Call `close` before closing the context, or use the do-block form.
@@ -36,12 +45,14 @@ mutable struct BridgeSolver{C}
     handle::Ptr{Cvoid}
     const fermion::Symbol
     const csw::Float64
-    const kappa::Float64
+    const kappa::Union{Nothing,Float64}
+    const mass::Union{Nothing,Float64}
+    const method::Symbol
     const tolerance::Float64
     const boundary::NTuple{4,Cint}
 end
 
-function BridgeSolver(gauge::BridgeNativeGaugefield; kappa, fermion=:Wilson, csw=0.0,
+function BridgeSolver(gauge::BridgeNativeGaugefield; kappa=nothing, mass=nothing, fermion=:Wilson, csw=0.0,
                       solver=:BiCGStab, maxiter=1000, tolerance=1e-12,
                       boundary=(1, 1, 1, -1), preconditioner=:none,
                       inner_solver=nothing, inner_precision=nothing,
@@ -52,7 +63,9 @@ function BridgeSolver(gauge::BridgeNativeGaugefield; kappa, fermion=:Wilson, csw
     basis = solver in (:GMRES, :BiCGStab_L, :BiCGStab_DS_L, :BiCGStab_IDS_L)
     dim = something(krylov_dim, solver === :GMRES ? 16 : basis ? 2 : 0)
     inner = something(inner_solver, :BiCGStab)
-    valid = isopen(gauge) && BridgeFermionAPI.fermion_id(fermion) >= 0 && length(boundary) == 4 &&
+    staggered = fermion === :Staggered
+    parameter = staggered ? mass : kappa
+    valid = !isnothing(parameter) && isnothing(staggered ? kappa : mass) && isopen(gauge) && BridgeFermionAPI.fermion_id(fermion) >= 0 && length(boundary) == 4 &&
             all(x -> x == 1 || x == -1, boundary) &&
             (basis || isnothing(krylov_dim)) &&
             (mixed ? something(inner_precision, Float32) === Float32 :
@@ -65,8 +78,10 @@ function BridgeSolver(gauge::BridgeNativeGaugefield; kappa, fermion=:Wilson, csw
         BridgeFermionAPI.method_id(inner), BridgeFermionAPI.count_arg(something(inner_maxiter, mixed ? 100 : 0)),
         something(inner_tolerance, mixed ? 1e-4 : 0.0), BridgeFermionAPI.count_arg(dim))
     bc = valid ? Cint[boundary...] : zeros(Cint, 4)
-    handle = BridgeFermionAPI.create_solver(ctx, gauge.handle, fermion, csw, kappa, bc, maxiter, tolerance, opts)
-    return BridgeSolver(ctx, handle, fermion, Float64(csw), Float64(kappa), Float64(tolerance), Tuple(bc))
+    handle = BridgeFermionAPI.create_solver(ctx, gauge.handle, fermion, csw, something(parameter, 0.0), bc, maxiter, tolerance, opts)
+    return BridgeSolver(ctx, handle, fermion, Float64(csw),
+                        staggered ? nothing : Float64(kappa), staggered ? Float64(mass) : nothing,
+                        solver, Float64(tolerance), Tuple(bc))
 end
 
 function BridgeSolver(f::Function, g::BridgeNativeGaugefield; kwargs...)
@@ -105,16 +120,18 @@ function set_gauge!(s::BridgeSolver, g::BridgeNativeGaugefield)
     return s
 end
 
-function _solver_buffers(s, x::BridgeNativeFermion{:Wilson}, b::BridgeNativeFermion{:Wilson})
+function _solver_buffers(s, x::BridgeNativeFermion{F}, b::BridgeNativeFermion{F}) where {F}
+    (F === :Staggered) == (s.fermion === :Staggered) || throw(DimensionMismatch("wrong spinor family"))
     x === b && throw(ArgumentError("native spinors must be distinct"))
     return _solver_field(s, x), _solver_field(s, b)
 end
 
-function _solver_buffers(s, x::WilsonFermion_4D_Bridge, b::WilsonFermion_4D_Bridge)
+function _solver_buffers(s, x::_StandardSpinor, b::_StandardSpinor)
+    x.NG == b.NG == (s.fermion === :Staggered ? 1 : 4) || throw(DimensionMismatch("wrong spinor family"))
     return BridgePP.checked_buffer(s.context, x), BridgePP.checked_buffer(s.context, b)
 end
 
-const _BridgeSpinor = Union{BridgeNativeFermion{:Wilson},WilsonFermion_4D_Bridge}
+const _BridgeSpinor = Union{BridgeNativeFermion,_StandardSpinor}
 
 function mul!(x::_BridgeSpinor, s::BridgeSolver, b::_BridgeSpinor)
     dst, src = _solver_buffers(s, x, b)
@@ -125,7 +142,7 @@ end
 """
     solve!(x, solver::BridgeSolver, b)
 
-Solve D x = b in standard or native storage. Return `converged`, `residual`
+Solve D†D x = b for `:CG`, or D x = b otherwise, in standard or native storage. Return `converged`, `residual`
 (the full relative residual) and a method-specific `nconv`.
 Check `converged` before using x. CPU GMRES and BiCGStab(L) limit outer cycles.
 On standard CPU, Bridge++ 2.1.3 exits the process on iteration exhaustion

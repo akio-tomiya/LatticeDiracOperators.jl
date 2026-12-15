@@ -196,10 +196,9 @@ solver tolerances, contour coordinates, and host memory requirements.
     tolerance in a separate process before starting a long run.
 
 Gaugefields.jl v1.1.18 provides the runtime and gauge storage.
-LatticeDiracOperators.jl adds Wilson spinors, Wilson and Clover solvers,
-and an unsmeared two-flavor Wilson HMC action. Standard spinors use a
-halo-free host buffer in `Field_F` order. Conversion works without a
-Bridge++ installation.
+LatticeDiracOperators.jl adds Wilson and staggered spinors and solvers for
+Wilson, Wilson-Clover and staggered operators. Standard spinors use a
+halo-free host buffer. Conversion works without a Bridge++ installation.
 
 ```julia
 b = to_bridge(source)
@@ -232,6 +231,13 @@ close(ctx)
 Use `bridge_solvers(ctx; fermion=:Clover)` while the context is open to
 query the available solvers. After a gauge update, call `set_gauge!(D, U)`
 before applying or solving with D, its adjoint or the normal operator.
+
+For a direct CG solve, construct D with `solver=:CG` and call
+`solve_DinvX!(x, D' * D, source)`. Query this system with
+`bridge_solvers(ctx; fermion=:Clover, system=:DdagD)`.
+Staggered spinors use `fermion=:Staggered` and `mass` in place of `kappa`.
+For unsmeared two-flavor Wilson and Wilson-Clover HMC, Bridge++ computes
+both the pseudofermion source and the fermion force.
 
 The installed guide is at
 `joinpath(pkgdir(LatticeDiracOperators), "optional", "bridgepp-c", "bridge.md")`.

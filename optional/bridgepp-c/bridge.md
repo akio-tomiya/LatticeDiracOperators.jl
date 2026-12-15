@@ -2,15 +2,16 @@
 
 LatticeDiracOperators.jl 1.1.10 uses Gaugefields.jl 1.1.18 or later in the
 v1 series. Gaugefields owns the runtime and gauge fields. LatticeDiracOperators
-adds four-spinor storage, Wilson and Wilson-Clover operators, solvers and
-an action for two-flavor Wilson HMC.
+adds Wilson, Wilson-Clover and staggered spinors and operators. The
+two-flavor HMC interface supports Wilson and Wilson-Clover.
 
 | Task | Julia entry point | Native library |
 | --- | --- | --- |
 | Convert or inspect a standard spinor | [`to_bridge` and `bridge_buffer`](#standard-spinors) | None |
 | Apply or invert D, D† or D†D on Julia fields | [`BridgeDiracOperator`](#solve-on-julia-fields) | `libbridge_ldo.so` |
 | Reuse native allocations and inspect convergence | [`BridgeSolver`](#reuse-native-fields) | `libbridge_ldo.so` |
-| Use Bridge++ inversions in molecular dynamics | [`BridgePseudofermionMDAction`](#two-flavor-wilson-hmc) | `libbridge_ldo.so` |
+| Solve D†D directly with CG | [`solver=:CG`](#staggered-fields-and-direct-cg) | `libbridge_ldo.so` |
+| Compute inversions and fermion forces in molecular dynamics | [`BridgePseudofermionMDAction`](#two-flavor-wilson-and-wilson-clover-hmc) | `libbridge_ldo.so` |
 
 Package installation and the default tests require no Bridge++ build.
 Native operations use four-dimensional SU(3) fields. The combined library
@@ -59,6 +60,7 @@ application.
 | Operation | Effect |
 | --- | --- |
 | `WilsonFermion_4D_Bridge(3, nx, ny, nz, nt; PEs, comm)` | Allocate zeroed storage from global lattice extents. |
+| `StaggeredFermion_4D_Bridge(3, nx, ny, nz, nt; PEs, comm)` | Allocate one complex number per color and site. |
 | `bridge_fermion(raw; owner, PEs, comm)` | Wrap an existing local array without copying. Keep the owner alive and its address fixed. |
 | `bridge_buffer(b)` | Return the shared array. Writes change `b`. |
 | `substitute_fermion!(b, source)` | Refill a standard buffer from a Julia field. |
@@ -71,6 +73,12 @@ process grid and boundary phases where available. Without a prototype,
 `from_bridge(b)` selects LatticeMatrices with default Wilson boundary phases.
 Conversions support LatticeMatrices/JACC and legacy Wilson fields. Use the
 same grid and communicator on every rank. Local indexing uses local extents.
+
+Use `Initialize_pseudofermion_fields(B[1], "staggered")` for a one-component
+field. The standard array has shape `(color,1,x,y,z,t)`. The second dimension
+selects the spinor type when wrapping an array with `bridge_fermion`.
+Staggered conversion supports `StaggeredFermion_4D_MPILattice` with JACC and
+the same process grid. Both spinor families use host `ComplexF64` buffers.
 
 ## Build the combined library
 
@@ -179,10 +187,16 @@ close(D)
 close(ctx)
 ```
 
-- `mul!(y, D, x)` applies the operator. `D'` uses γ₅ D γ₅.
-  `DdagD_operator(D)` and `D' * D` share the same normal operator.
-- A normal solve inverts D† and then D once each. It sums the two solver
-  counts and checks the residual of the full product. A failed check
+- `mul!(y, D, x)`, `mul!(y, D', x)` and `mul!(y, D' * D, x)` call Bridge++
+  for D, D† and D†D. `DdagD_operator(D)` and `D' * D` share the same operator.
+  The OpenACC Clover adapter composes Bridge++ D and γ₅ to preserve the
+  Chiral spin signs in the adjoint and normal products.
+- An adjoint solve uses one solve of D with the Bridge++ γ₅ transformation
+  on both sides. Staggered uses the site parity sign ε and requires even
+  global extents for this transformation.
+- With a solver for D, a normal solve inverts D† and then D once each.
+  It sums the two solver counts and checks the residual of the full
+  product. A failed check
   raises an error without retrying.
 - Batch solves run sequentially in input order. Supply equal-length
   vectors on every rank and keep outputs separate from later inputs.
@@ -192,6 +206,41 @@ close(ctx)
 - If Bridge++ returns and the residual check fails, `solve_DinvX!` raises
   an error. It updates Julia spinors only after success. Residuals are
   checked in double precision before rounding into lower-precision fields.
+
+### Staggered fields and direct CG
+
+This example solves two different systems with the same source. The
+first solves D x = b with even-odd reconstruction. The second solves
+D†D y = b in a single call to the Bridge++ CG solver.
+
+```julia
+import JACC
+JACC.@init_backend
+using Gaugefields, LatticeDiracOperators, LinearAlgebra
+
+lib = joinpath(homedir(), "bridge-libs", "cpu", "libbridge_ldo.so")
+U = gauge_configuration((8, 4, 4, 8); start=:hot, seed=31)
+b = Initialize_pseudofermion_fields(U[1], "staggered")
+gauss_distribution_fermion!(b; seed=23)
+x, y = similar(b), similar(b)
+ctx = BridgeContext(lib, U)
+@show bridge_solvers(ctx; fermion=:Staggered, system=:DdagD)
+D = BridgeDiracOperator(U, ctx; fermion=:Staggered, mass=0.7,
+                        solver=:BiCGStab, preconditioner=:EvenOdd)
+direct = solve_DinvX!(x, D, b)
+close(D)
+D = BridgeDiracOperator(U, ctx; fermion=:Staggered, mass=0.7, solver=:CG)
+normal = solve_DinvX!(y, D' * D, b)
+close(D)
+close(ctx)
+@show direct.residual normal.residual
+```
+
+For Wilson-Clover, use a Wilson spinor for `b` and construct
+`D = BridgeDiracOperator(U, ctx; fermion=:Clover, kappa=0.08, csw=1.2, solver=:CG)`.
+The same `solve_DinvX!(y, D' * D, b)` call applies. With `:CG`, solving
+against D or D† alone raises an error. Multiplication still follows the
+operator passed to `mul!`.
 
 ## Reuse native fields
 
@@ -235,17 +284,24 @@ while a solver is open, call `copy_bridge!(g, to_bridge(Unew))` followed by
 For multiple sources, `solve!(solutions, solver, sources)` returns one
 result per source in input order. Check each result before using its
 solution. For D, both `mul!` and `solve_DinvX!` accept native spinors.
-For D† and D†D use Julia fields or standard spinors.
+Native spinors also support direct CG via `solve_DinvX!(xn, D' * D, bn)`.
+Use Julia fields or standard spinors for other adjoint and normal operations.
+At the lower level, `solve!(xn, solver, bn)` solves D†D for `:CG` and D
+for all other methods. `mul!(xn, solver, bn)` always applies D.
 
 ## Solver selection and convergence
 
-Query `bridge_solvers(ctx; fermion=:Wilson)` or
-`bridge_solvers(ctx; fermion=:Clover)` collectively. Each returned named
+Query `bridge_solvers(ctx; fermion, system=:D)` collectively for
+`:Wilson`, `:Clover` or `:Staggered`. Each returned named
 tuple supplies the solver and preconditioner options. For example, pass
 a Clover configuration as
 `BridgeSolver(g; fermion=:Clover, kappa=0.08, csw=1.2, config...)`.
 
-| Backend | Solvers in addition to `:BiCGStab` and `:CGNR` |
+All three families support `:BiCGStab` and `:CGNR` for D. Staggered
+even-odd reconstruction requires nonzero mass. Query `system=:DdagD`
+for unpreconditioned `:CG` on the full normal system on all three backends.
+
+| Backend | Additional solvers for Wilson and Wilson-Clover on D |
 | --- | --- |
 | Standard CPU | `:CGNE`, `:GMRES`, `:BiCGStab_L`, `:BiCGStab_DS_L`, `:BiCGStab_IDS_L` |
 | QXS and NVIDIA OpenACC | `:BiCGStab_real`, mixed-precision `:FBiCGStab` |
@@ -257,10 +313,14 @@ the full field. For mixed precision use `solver=:FBiCGStab` with
 `preconditioner=:MixedPrecision`. The Float64 outer solve uses a Float32
 inner solver. Set `inner_solver` to `:BiCGStab` or `:CGNR`. The inner
 iteration limit defaults to 100 and the inner tolerance to `1e-4`.
+Even-odd and mixed precision are separate choices. Keep the native links,
+solver and spinors open across repeated solves to avoid unnecessary copies.
+Bridge++ manages the inner precision. Julia supplies double-precision
+buffers and only needs to transfer changed inputs and requested outputs.
 
 `solve!` reports `converged`, `residual` and `nconv`. Check convergence
-before using the output. The relative residual is ‖Dx − b‖ / ‖b‖ for the
-original system, including after even-odd reconstruction. A zero source
+before using the output. The relative residual is ‖Ax − b‖ / ‖b‖ for the
+requested system A, including after even-odd reconstruction. A zero source
 returns a zero solution and zero residual. The default boundary signs
 are `(1, 1, 1, -1)`. Match the phases of LatticeMatrices spinors.
 
@@ -322,7 +382,7 @@ mpirun -n 2 julia examples/bridgepp/wilson_solver.jl "$lib"
 mpirun -n 2 julia examples/bridgepp/wilson_operator.jl "$lib"
 ```
 
-## Two-flavor Wilson HMC
+## Two-flavor Wilson and Wilson-Clover HMC
 
 The [HMC example](../../examples/bridgepp/wilson_hmc.jl) starts from a hot
 SU(3) lattice with the plaquette action at β = 5.5, κ = 0.08 and
@@ -332,13 +392,16 @@ The integrator is Sexton–Weingarten in PQP order.
 
 ```sh
 mpirun -n 2 julia examples/bridgepp/wilson_hmc.jl "$lib" 12 3
+mpirun -n 2 julia examples/bridgepp/clover_hmc.jl "$lib" 12 3
 ```
 
 The last arguments select a 12⁴ lattice and three trajectories.
+The [Clover example](../../examples/bridgepp/clover_hmc.jl) sets cSW = 1.2
+and uses direct CG on D†D. The Wilson example uses BiCGStab on D.
 `BridgePseudofermionMDAction(pf, links, solver)` borrows a native gauge and
-solver. Keep both open. It requires an unsmeared two-flavor Wilson action,
-unit normalization, r = 1 and matching hopping parameters and boundary
-signs. Clover solves are available separately from this MD action.
+solver. Keep both open. It requires an unsmeared two-flavor Wilson or
+Wilson-Clover action, unit normalization, r = 1 and matching hopping
+parameters, Clover coefficient and boundary signs.
 
 The following excerpt shows how to connect the action to the integrator.
 Here `pf` is the Julia `PseudofermionMDAction`, `gauge` is the gauge action,
@@ -356,11 +419,17 @@ h = md_trajectory!(U, p, driver)
 @show h.delta_hamiltonian fermion.solves fermion.max_residual
 ```
 
-Julia refreshes the pseudofermion, contracts the force, integrates the
-trajectory and performs the Metropolis step. Each potential or force
-evaluation uploads the current links. For pseudofermion ϕ, the potential
-is ‖y‖² with y = γ₅ D⁻¹ γ₅ ϕ. The force also uses x = D⁻¹ y. Bridge++
-solvers perform the inversions. A failed residual check stops the trajectory.
+Julia draws the noise η, computes the gauge action, integrates the trajectory
+and performs the Metropolis step. Bridge++ forms ϕ = D†η. Each potential or
+force evaluation uploads the current links. With direct CG, Bridge++ solves
+D†D x = ϕ and Julia evaluates Re(ϕ†x). With a solver for D, the potential is
+‖y‖² for D†y = ϕ, and the force also requires D x = y.
+
+Bridge++ evaluates the force from x with `Force_F_Wilson_Nf2` or
+`Force_F_Clover_Nf2`. This step runs on the host even when QXS or OpenACC
+performs the inversions. The Julia interface scales the projected force by
+one half to match the Gaugefields momentum convention. A failed residual
+check stops the trajectory.
 The [CPU exit behavior](#what-happens-at-the-iteration-limit) also applies
 to every inversion during a trajectory.
 `solves` and `max_residual` track successful inversions since refresh or reset.

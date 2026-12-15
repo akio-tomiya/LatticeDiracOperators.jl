@@ -201,18 +201,20 @@ lib="$BUILD_ROOT/$BACKEND/libbridge_ldo.so"
 julia ../../examples/bridgepp/wilson_solver.jl "$lib"
 julia ../../test/bridgepp/test_clover.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_clover.jl "$lib"
+mpirun -n 2 julia ../../test/bridgepp/test_normal.jl "$lib"
 ```
 
 The Clover check compares Wilson and Wilson-Clover multiplication and
 inversion with the Julia operators for each available solver combination.
 See the [test matrix](../../test/bridgepp/) for adjoints, multiple sources
-and Wilson HMC.
+and Wilson and Wilson-Clover HMC.
 
 ## Layout, lifetime and solver behavior
 
 - The caller supplies local interiors. Standard Field_G uses 72 doubles
-  per site and Field_F uses 24 in Chiral components with color varying
-  fastest. QXS basis rotation is part of operator application. Native
+  per site. Wilson and Clover use 24 doubles in the Chiral basis.
+  Staggered uses 6 doubles per site. Color varies fastest.
+  QXS basis rotation is part of Wilson and Clover application. Native
   spinors can stay packed between calls. Standard Julia buffers use host
   transfers.
 - `bridge_solver_create_fermion` takes a gauge handle and copies its links.
@@ -224,12 +226,19 @@ and Wilson HMC.
   ranks in MPI_COMM_WORLD. Close every handle before shutting down the
   context. The process that started MPI retains finalization responsibility.
   Start a fresh process to switch libraries.
+- Use `bridge_staggered_create` for native one-component fields. Pass
+  `BRIDGE_STAGGERED` and the mass in the hopping-parameter slot of
+  `bridge_solver_create_fermion`. Set the Clover coefficient to zero.
+- `bridge_apply`, `bridge_apply_adjoint` and `bridge_apply_normal` apply
+  D, D† and D†D. With `BRIDGE_CG`, `bridge_solve` and `bridge_solve_native`
+  solve D†D. `bridge_fermion_force` takes the solution of D†D x = ϕ and
+  outputs the two-flavor Wilson or Clover force in Bridge++ normalization.
 - Standard CPU solves call the Bridge++ `Solver` classes directly. The
   wrapper passes the iteration limit and squared tolerance to Bridge++.
   It checks the full residual when the solver returns.
 - QXS and OpenACC use Bridge++ ASolver classes. The OpenACC Clover adapter
   forms the adjoint from D and gamma-five to preserve Chiral spin signs.
-  It uses the same composition for the normal operator in CGNR.
+  It uses the same composition for the normal operator in CGNR and CG.
 - Each solve checks the full relative residual after reconstruction.
   On failure inspect the returned residual before using the output.
   See the [upstream license](BridgePP-LICENSE.txt).

@@ -38,16 +38,20 @@ end
 """
     bridge_fermion(data::Array{ComplexF64,6}; owner=data, PEs=nothing, comm=nothing)
 
-Wrap a local Field_F buffer without copying. For borrowed memory retain its
+Wrap a local Wilson (four spins) or Staggered (one spin) buffer without copying. For borrowed memory retain its
 owner and keep the field open and at a fixed address while views are live.
 """
 function bridge_fermion(data::Array{ComplexF64,6}; owner=data, PEs=nothing, comm=nothing)
-    size(data, 2) == 4 && !isempty(data) ||
-        throw(DimensionMismatch("expected a nonempty array with four spin components"))
+    size(data, 2) in (1, 4) && !isempty(data) ||
+        throw(DimensionMismatch("expected a nonempty array with one or four spin components"))
     comm = prepare_communicator(resolve_communicator(comm))
     grid = _spinor_grid(PEs, comm)
     coords = Tuple(CartesianIndices(grid)[comm_rank(comm) + 1]) .- 1
     nc, pn = size(data, 1), size(data)[3:6]
+    if size(data, 2) == 1
+        return StaggeredFermion_4D_Bridge{nc,typeof(owner),typeof(comm)}(
+            data, owner, nc, (pn .* grid)..., 1, 0, "staggered", grid, pn, coords, comm)
+    end
     return WilsonFermion_4D_Bridge{nc,typeof(owner),typeof(comm)}(
         data, owner, nc, (pn .* grid)..., 4, 0, "Wilson", grid, pn, coords, comm)
 end
@@ -67,7 +71,10 @@ function Initialize_WilsonFermion(u::Gaugefields.Gaugefields_4D_Bridge; nowing=t
 end
 function Initialize_pseudofermion_fields(u::Gaugefields.Gaugefields_4D_Bridge,
                                         family::String; kwargs...)
-    family == "Wilson" || throw(ArgumentError("Field_F requires a Wilson spinor"))
+    if lowercase(family) == "staggered"
+        return StaggeredFermion_4D_Bridge(u.NC, u.NX, u.NY, u.NZ, u.NT; u.PEs, u.comm, kwargs...)
+    end
+    family in ("Wilson", "WilsonClover") || throw(ArgumentError("expected Wilson, WilsonClover or staggered"))
     return Initialize_WilsonFermion(u; kwargs...)
 end
 
@@ -221,8 +228,9 @@ function _exchange_spinor! end
 
 @inline function _spinor_site!(site, buf, field, indexer, nw, nc, pack)
     x, y, z, t = LatticeMatrices.delinearize(indexer, site, nw)
-    @inbounds for s in 1:4, c in 1:nc
-        k = c + nc * (s - 1 + 4 * (site - 1))
+    ns = size(field, 2)
+    @inbounds for s in 1:ns, c in 1:nc
+        k = c + nc * (s - 1 + ns * (site - 1))
         if pack
             buf[k] = field[c, s, x, y, z, t]
         else

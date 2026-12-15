@@ -18,6 +18,8 @@ typedef struct BridgeFermion BridgeFermion;
 
 /* Four-spinor Field_F buffers use 24 doubles per local site, Chiral basis. */
 int bridge_fermion_create(BridgeFermion **out, const double *data, size_t bytes);
+/* One-component Staggered fields use six doubles per site. */
+int bridge_staggered_create(BridgeFermion **out, const double *data, size_t bytes);
 int bridge_fermion_write(BridgeFermion *field, const double *data, size_t bytes);
 int bridge_fermion_read(BridgeFermion *field, double *data, size_t bytes);
 int bridge_fermion_destroy(BridgeFermion *field);
@@ -41,28 +43,37 @@ int bridge_solver_create_field_g(BridgeSolver **out, const double *gauge,
 int bridge_solver_set_gauge_field_g(BridgeSolver *solver, const double *gauge,
                                     size_t gauge_bytes);
 
-/* Spinors use the Chiral basis and have 24 doubles per site. Re at 2*(color + 3*spin + 12*site),
-   Im at offset +1. Input and output may alias. All buffers are on the host. */
+/* Wilson and Clover use 24 doubles per site in the Chiral basis with the real part at
+   2*(color + 3*spin + 12*site). Staggered uses 6 doubles per site with the real part at
+   2*(color + 3*site). Im at offset +1. Input and output may alias. All buffers are on the host. */
 int bridge_apply(BridgeSolver *solver, double *out, const double *source);
+/* Apply the adjoint or normal operator using the same Field_F layout. */
+int bridge_apply_adjoint(BridgeSolver *solver, double *out, const double *source);
+int bridge_apply_normal(BridgeSolver *solver, double *out, const double *source);
+/* Two-flavor Wilson or Clover force from x = (D^dag D)^-1 phi.
+   The output uses the standard Field_G order. */
+int bridge_fermion_force(BridgeSolver *solver, double *out, size_t bytes, const double *x);
 /* Both bridge_solve and bridge_solve_native call Bridge++ directly.
    WARNING: standard CPU solvers in Bridge++ 2.1.3 call exit(EXIT_FAILURE)
    on iteration exhaustion, terminating the caller without returning a status.
-   A returning solve reports ||D x - b||/||b|| and a method-specific count.
+   A returning solve reports ||A x - b||/||b|| for the requested system A and a method-specific count.
    Use the solution only on BRIDGE_OK. */
+int bridge_solve_adjoint(BridgeSolver *solver, double *solution, const double *source,
+                         double *relative_residual, int *nconv);
 int bridge_solve(BridgeSolver *solver, double *solution, const double *source,
                  double *relative_residual, int *nconv);
 
-/* All methods solve Wilson or Wilson-Clover D x = b. BiCGStab uses complex inner products
+/* CG solves D^dag D x = b. Other methods solve D x = b. BiCGStab uses complex inner products
    unless explicitly marked REAL. Zero initialization selects BiCGStab. */
 enum BridgeMethod {
     BRIDGE_BICGSTAB = 0, BRIDGE_CGNR = 1, BRIDGE_CGNE = 2,
     BRIDGE_GMRES = 3, BRIDGE_BICGSTAB_L = 4, BRIDGE_BICGSTAB_DS_L = 5,
-    BRIDGE_BICGSTAB_IDS_L = 6, BRIDGE_BICGSTAB_REAL = 7, BRIDGE_FBICGSTAB = 8
+    BRIDGE_BICGSTAB_IDS_L = 6, BRIDGE_BICGSTAB_REAL = 7, BRIDGE_FBICGSTAB = 8, BRIDGE_CG = 9
 };
 enum BridgePreconditioner {
     BRIDGE_NONE = 0, BRIDGE_MIXED_PRECISION = 1, BRIDGE_EVEN_ODD = 2
 };
-enum BridgeFermionKind { BRIDGE_WILSON = 0, BRIDGE_WILSON_CLOVER = 1 };
+enum BridgeFermionKind { BRIDGE_WILSON = 0, BRIDGE_WILSON_CLOVER = 1, BRIDGE_STAGGERED = 2 };
 typedef struct BridgeSolverOptions {
     int method, preconditioner;
     int inner_method, inner_max_iterations;
@@ -77,7 +88,7 @@ int bridge_solver_create_native_ex(BridgeSolver **out, const BridgeGauge *gauge,
                                    int max_iterations, double relative_tolerance,
                                    const BridgeSolverOptions *options);
 
-/* Wilson requires csw=0. Even-odd solves
+/* For Staggered supply the mass in place of kappa. Only Clover uses csw. Even-odd solves
    return full fields and a residual for the original unpreconditioned D. */
 int bridge_fermion_supported(int fermion, int method, int preconditioner, int inner_method);
 int bridge_solver_create_fermion(BridgeSolver **out, const BridgeGauge *gauge,

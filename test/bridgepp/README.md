@@ -15,11 +15,13 @@ julia test_julia.jl "$lib"
 julia test_clover.jl "$lib"
 julia test_operators.jl "$lib"
 julia test_hmc.jl "$lib"
+julia test_normal.jl "$lib"
 mpirun -n 2 julia test_julia_wilson.jl "$lib"
 mpirun -n 2 julia test_julia.jl "$lib"
 mpirun -n 2 julia test_clover.jl "$lib"
 mpirun -n 2 julia test_operators.jl "$lib"
 mpirun -n 2 julia test_hmc.jl "$lib"
+mpirun -n 2 julia test_normal.jl "$lib"
 ```
 
 To test compilation separately, run `julia test_build.jl /path/to/build cpu`.
@@ -44,7 +46,15 @@ The operator test compares D, D† and D†D with the Julia implementation.
 It checks sequential solves, updated links, native and standard spinors,
 zero sources, boundary mismatches and inconsistent batch sizes across ranks.
 
-The short HMC test compares initial energies, energy changes, links
+The normal operator test checks Wilson, Wilson-Clover and staggered fields
+on an 8 × 4 × 4 × 8 lattice. It compares all three products against Julia,
+recovers a known solution with direct Bridge++ CG on standard and native
+fields and checks staggered D and D† solves with and without even-odd
+preconditioning. On packed backends this test deliberately stops CG
+after one iteration and checks the returned status and iteration count.
+The corresponding `not converged` messages are expected.
+
+The short Wilson and Wilson-Clover HMC test compares initial energies, energy changes, links
 and reversibility on a 4⁴ lattice. It also checks incompatible operators,
 closed handles and recoverable failures on packed backends. Use the [benchmarks](../../benchmark/bridgepp/)
 for longer trajectories. Only the standard spinor conversion tests in
