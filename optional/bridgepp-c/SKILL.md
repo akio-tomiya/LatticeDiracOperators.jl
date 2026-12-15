@@ -5,7 +5,7 @@ description: Build and verify the optional Bridge++ C interface for Wilson and C
 
 # Build the combined Bridge++ library
 
-Use the [build guide](README.md) from this directory. This target includes
+Use the [Make instructions](README.md) or the [Julia build guide](bridge.md#build-the-combined-library). This target includes
 the gauge runtime in the same shared object. Pass one explicit absolute
 path to Julia for the entire process.
 
@@ -13,9 +13,10 @@ path to Julia for the entire process.
    `include/bridge/` and a position-independent `libbridge.a`. Alternatively
    use a source tree with a Makefile or configuration script. Never patch
    Bridge++ sources or headers. The tested release is 2.1.3.
-2. Locate Gaugefields.jl 1.1.18 or a compatible version in the Julia
-   environment. Set `GF_WRAPPER` to its `optional/bridgepp-c` directory for
-   checkout builds or C-only use. Check for `src/bridge_internal.hpp`.
+2. Use the registered Gaugefields.jl 1.1.18 or a compatible version.
+   Set `JULIA_PROJECT` to the environment containing both packages so Make
+   can find Gaugefields. For a C-only build set `GF_WRAPPER` to the
+   Gaugefields `optional/bridgepp-c` directory. Check for `src/bridge_internal.hpp`.
 3. Export `BRIDGE_BUILD` for a prebuilt archive or `BRIDGE_SOURCE` for a
    source build. Unset the unused variable. Set `BUILD_ROOT` and `BACKEND`.
    Select `cpu`, `qxs`, `qxs-acle` or `gpu` for the intended machine.

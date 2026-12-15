@@ -4,17 +4,21 @@ Run these examples from the repository root. The conversion example only
 uses Julia packages and needs no MPI or Bridge++ installation.
 
 ```sh
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
 julia --project=. examples/bridgepp/conversion.jl
 ```
 
 For the other examples, use an environment with MPI.jl, JACC, Gaugefields
 and LatticeDiracOperators. The [benchmark environment](../../benchmark/bridgepp/)
-is one option. Build the [combined C wrapper](../../optional/bridgepp-c/). Use the same
-MPI implementation for Julia and the wrapper. Start a fresh Julia process
+is one option. Build the [combined C wrapper](../../optional/bridgepp-c/bridge.md#build-the-combined-library).
+The commands below assume the wrapper uses the system MPI.
+Start a fresh Julia process
 for each example and supply the library path explicitly.
 
 ```sh
 export JULIA_PROJECT="$PWD/benchmark/bridgepp"
+julia -e 'using Pkg; Pkg.develop(path=pwd()); Pkg.instantiate()'
+julia -e 'using MPIPreferences; MPIPreferences.use_system_binary()'
 export OMP_NUM_THREADS=1
 lib=/absolute/path/to/libbridge_ldo.so
 julia examples/bridgepp/wilson_solver.jl "$lib"
@@ -35,5 +39,5 @@ mpirun -n 2 julia examples/bridgepp/wilson_hmc.jl "$lib" 12 3
   restores the last accepted gauge field.
 
 The MPI examples partition the time direction. Choose a rank count that
-divides its extent. See the [Wilson API](../../src/WilsonFermion/README.md)
+divides its extent. See the [Bridge++ guide](../../optional/bridgepp-c/bridge.md)
 for field layouts, solver options and the order in which to close handles.

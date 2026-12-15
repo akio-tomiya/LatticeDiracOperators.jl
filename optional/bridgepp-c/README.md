@@ -11,105 +11,8 @@ Agent build instructions are in [SKILL.md](SKILL.md).
 The wrapper is optional. Installation and the default Julia tests require
 no C compiler or Bridge++ library.
 
-## Build from Julia
-
-Use an existing Bridge++ build directory containing `libbridge.a`, `make.inc`
-and `include/bridge/`. The archive must contain position-independent code
-(`-fPIC`) for the selected backend. Use the MPI, OpenMP, SU(3) and
-standard C++ complex settings of the supplied build script. Keep the
-compiler and MPI environment used to build it. The wrapper reads the build configuration and links the
-archive into the shared library. It never runs Make inside the supplied tree.
-
-```julia
-using Gaugefields, LatticeDiracOperators
-
-bridge = "/absolute/path/to/BridgePP/build"
-root = joinpath(homedir(), "bridge-libs")
-lib = LatticeDiracOperators.build_bridge_wrapper(bridge; backend=:cpu, build_root=root)
-println(lib)            # Absolute path for BridgeContext(lib, U)
-println(basename(lib))  # libbridge_ldo.so
-@assert isfile(lib)
-```
-
-To build Bridge++ from source first, replace the `bridge = ...` line with
-
-```julia
-bridge = Gaugefields.build_bridge("/absolute/path/to/BridgePP"; backend=:cpu, jobs=8)
-```
-
-`build_bridge` returns a directory. `build_bridge_wrapper` returns
-an absolute library path for `BridgeContext(lib, U)`. Call them once before
-starting MPI ranks. Use the same `backend` for both steps. Supported choices
-are `:cpu`, `:qxs`, `Symbol("qxs-acle")` and `:gpu`. Pass `gpu_arch="cc90"`
-to `build_bridge` for H100. Both functions accept `build_root`. By default,
-each creates a separate temporary directory that persists after Julia exits.
-Choose a fresh root for a new archive. Reuse the directory returned by
-`build_bridge` to rebuild wrappers without recompiling Bridge++.
-
-### Select the compiler and flags
-
-Both compiler options are optional. For a CPU build on the execution host,
-use the MPI C++ driver on PATH or supply its absolute path.
-
-```julia
-bridge = Gaugefields.build_bridge(
-    "/absolute/path/to/BridgePP";
-    backend=:cpu,
-    cxx="mpic++",
-    cxxflags="-O3 -march=native -fopenmp -fPIC",
-    jobs=16,
-)
-```
-
-`cxxflags` replaces the backend defaults. Use a space-separated string
-of compiler options without shell quoting or Make expressions. The build
-adds `-fPIC` when omitted. For cross-compilation choose an explicit target
-architecture. For OpenACC include the GPU target in custom flags, for
-example `-O3 -std=c++14 -mp -acc -gpu=cc90 -fPIC`. The `gpu_arch` keyword
-applies to the default flags.
-
-Bridge++ records the compiler and flags in `make.inc`. Both wrapper builds
-reuse those settings. Keep the same MPI modules loaded. With Open MPI,
-`mpic++ --showme:command` reports the underlying compiler. The GPU backend
-sets `OMPI_CXX=nvc++`. For the equivalent Make source build, export
-`BRIDGE_CXX` and `BRIDGE_CXXFLAGS` before `make bridge`. Choose a fresh
-`BUILD_ROOT` when changing compiler settings.
-
-### Reuse the wrapper in another Julia session
-
-With an explicit `build_root`, the file is stored under the selected backend.
-Use the path printed above, or reconstruct it for the CPU example once you
-have a gauge configuration `U`. This step runs no compiler.
-
-```julia
-lib = joinpath(homedir(), "bridge-libs", "cpu", "libbridge_ldo.so")
-@assert isfile(lib)
-ctx = BridgeContext(lib, U)
-```
-
-## Link an existing archive with Make
-
-Run from this wrapper directory with a writable output root. Set
-`GF_WRAPPER` as described below for a C-only build.
-
-```sh
-export BRIDGE_BUILD=/absolute/path/to/BridgePP/build
-export BUILD_ROOT="$HOME/bridgepp-build/ldo"
-export BACKEND=cpu OMP_NUM_THREADS=1
-make wrapper
-lib="$BUILD_ROOT/$BACKEND/libbridge_ldo.so"
-make check
-make check-mpi
-```
-
-A linker diagnostic about relocations or `-fPIC` means that a compatible
-archive is needed. Build a fresh archive in another directory. When moving
-to a new Bridge++ release, verify its generated `make.inc`, headers and C++
-API with the optional tests. These instructions were tested with 2.1.3.
-No patches or exact version checks are applied. Use an output root outside
-the source and archive directories. For manual loading keep the library
-resident until process exit. Bridge++ 2.1.3 installs a process-wide C++
-termination handler. `BridgeContext` uses `RTLD_NODELETE` for this reason.
+For the Julia build helpers, solver examples and MPI setup, see the
+[Bridge++ guide](bridge.md#build-the-combined-library).
 
 ## 1. Prepare the source and toolchain
 
@@ -152,7 +55,38 @@ With this variable set, compiling, linking and running the C examples
 requires no Julia executable. Use paths without whitespace for the wrapper
 sources and output directory.
 
-## 3. Compile from source and test
+## 3. Compile and test
+
+### Link an existing archive
+
+Choose one of the two build paths. If you already have a compatible
+archive, link only the wrapper and use a writable output root.
+
+```sh
+unset BRIDGE_SOURCE
+export BRIDGE_BUILD=/absolute/path/to/BridgePP/build
+export BUILD_ROOT="$HOME/bridgepp-build/ldo"
+export BACKEND=cpu OMP_NUM_THREADS=1
+make wrapper
+lib="$BUILD_ROOT/$BACKEND/libbridge_ldo.so"
+make check
+make check-mpi
+```
+
+A linker diagnostic about relocations or `-fPIC` means that a compatible
+archive is needed. Build a fresh archive in another directory. When moving
+to a new Bridge++ release, verify its generated `make.inc`, headers and C++
+API with the optional tests. These instructions were tested with 2.1.3.
+No patches or exact version checks are applied. Use an output root outside
+the source and archive directories. For manual loading keep the library
+resident until process exit. Bridge++ 2.1.3 installs a process-wide C++
+termination handler. `BridgeContext` uses `RTLD_NODELETE` for this reason.
+
+### Build Bridge++ from source
+
+For a custom MPI C++ driver or compiler flags, export `BRIDGE_CXX` and
+`BRIDGE_CXXFLAGS` before `make bridge`. The wrapper reuses the settings
+in the generated `make.inc`. Keep the same compiler and MPI modules loaded.
 
 ```sh
 unset BRIDGE_BUILD
@@ -238,12 +172,14 @@ compiler selection. Resolve any missing libraries reported by `ldd`.
 
 Use a Julia environment containing Gaugefields, LatticeDiracOperators,
 JACC, MPI, MPIPreferences and Test. The [benchmark project](../../benchmark/bridgepp/)
-lists these dependencies. To test two local checkouts before release, run
-the following from this wrapper directory with `GF_WRAPPER` set.
+lists these dependencies. To test this LatticeDiracOperators
+checkout with the registered Gaugefields package, run the following from
+this wrapper directory. Use the same Gaugefields version for the build
+and the Julia tests.
 
 ```sh
 export JULIA_PROJECT="$PWD/../../benchmark/bridgepp"
-julia -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path=abspath(ENV["GF_WRAPPER"], "../..")), Pkg.PackageSpec(path=abspath("../.."))]); Pkg.instantiate()'
+julia -e 'using Pkg; Pkg.develop(path=abspath("../..")); Pkg.instantiate()'
 julia -e 'using MPIPreferences; MPIPreferences.use_system_binary()'
 julia -e 'using MPI; MPI.versioninfo()'
 ```
@@ -263,28 +199,6 @@ The Clover check compares Wilson and Wilson-Clover multiplication and
 inversion with the Julia operators for each available solver combination.
 See the [test matrix](../../test/bridgepp/) for adjoints, multiple sources
 and Wilson HMC.
-
-Given a gauge configuration `U`, a Wilson spinor `b` and the explicit
-shared library path `lib`, use the same native handles for repeated solves.
-
-```julia
-using Gaugefields, LatticeDiracOperators
-ctx = BridgeContext(lib, U)
-g = to_bridge_native(U, ctx)
-rhs = to_bridge_native(b, ctx)
-x = to_bridge_native(b, ctx)
-s = BridgeSolver(g; fermion=:Clover, kappa=0.08, csw=1.2,
-                 solver=:BiCGStab, preconditioner=:EvenOdd)
-result = solve!(x, s, rhs)
-solution = similar(b)
-substitute_fermion!(solution, to_bridge(x))
-close(s)
-close(x)
-close(rhs)
-close(g)
-close(ctx)
-result.converged || error("Inversion failed")
-```
 
 ## Layout, lifetime and solver behavior
 
@@ -313,5 +227,5 @@ result.converged || error("Inversion failed")
 - Each solve checks the full relative residual after reconstruction.
   On failure inspect the returned residual before using the output.
   See the [upstream license](BridgePP-LICENSE.txt).
-- See the [Julia interface](../../src/WilsonFermion/README.md) for convergence
+- See the [Julia interface](bridge.md#solver-selection-and-convergence) for convergence
   criteria and [the C tests](tests/test_wilson.c) for the calling sequence.

@@ -39,6 +39,24 @@ PseudofermionMDAction
 refresh_pseudofermion!
 ```
 
+## Optional Bridge++ interface
+
+See [Wilson and Wilson--clover](wilson.md#Optional-Bridge-integration)
+for the distinction between standard storage and a native solve.
+
+```@docs
+WilsonFermion_4D_Bridge
+bridge_fermion
+LatticeDiracOperators.build_bridge_wrapper
+BridgeNativeFermion
+BridgeSolver
+bridge_solvers
+solve!
+set_gauge!
+BridgeDiracOperator
+BridgePseudofermionMDAction
+```
+
 ## User-defined operators
 
 ```@docs

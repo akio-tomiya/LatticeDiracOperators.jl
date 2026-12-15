@@ -1,0 +1,345 @@
+# Bridge++ fermions in LatticeDiracOperators.jl
+
+LatticeDiracOperators.jl 1.1.10 uses Gaugefields.jl 1.1.18 or later in the
+v1 series. Gaugefields owns the runtime and gauge fields. LatticeDiracOperators
+adds four-spinor storage, Wilson and Wilson-Clover operators, solvers and
+an action for two-flavor Wilson HMC.
+
+| Task | Julia entry point | Native library |
+| --- | --- | --- |
+| Convert or inspect a standard spinor | [`to_bridge` and `bridge_buffer`](#standard-spinors) | None |
+| Apply or invert D, D† or D†D on Julia fields | [`BridgeDiracOperator`](#solve-on-julia-fields) | `libbridge_ldo.so` |
+| Reuse native allocations and inspect convergence | [`BridgeSolver`](#reuse-native-fields) | `libbridge_ldo.so` |
+| Use Bridge++ inversions in molecular dynamics | [`BridgePseudofermionMDAction`](#two-flavor-wilson-hmc) | `libbridge_ldo.so` |
+
+Package installation and the default tests require no Bridge++ build.
+Native operations use four-dimensional SU(3) fields. The combined library
+contains the Gaugefields runtime and exposes gauge ABI 2 and fermion ABI 1.
+Use this one library for the entire process. The standalone Gaugefields
+library `libbridge_c.so` only provides gauge storage and runtime operations.
+
+## Standard spinors
+
+Run this example with Gaugefields, LatticeDiracOperators and JACC. It
+copies a Julia spinor into standard Bridge++ `Field_F` order and back.
+
+```julia
+import JACC
+JACC.@init_backend
+using Gaugefields, LatticeDiracOperators
+
+U = gauge_configuration((4, 4, 4, 8); start=:hot, seed=31)
+source = Initialize_pseudofermion_fields(U[1], "Wilson")
+gauss_distribution_fermion!(source; seed=23)
+
+b = to_bridge(source)
+raw = bridge_buffer(b)
+@assert b[2, 1, 1, 1, 1, 3] == raw[2, 3, 1, 1, 1, 1]
+destination = similar(source)
+substitute_fermion!(destination, b)
+@assert bridge_buffer(to_bridge(destination)) == raw
+```
+
+`WilsonFermion_4D_Bridge` stores the local interior in a contiguous
+`ComplexF64` host array. The logical indices are `b[color,x,y,z,t,spin]`.
+The array order is `(color,spin,x,y,z,t)`. Color varies fastest and x
+is the fastest site coordinate. Standard conversion preserves the spin
+components. The QXS wrapper handles the basis rotation during operator
+application.
+
+| Operation | Effect |
+| --- | --- |
+| `WilsonFermion_4D_Bridge(3, nx, ny, nz, nt; PEs, comm)` | Allocate zeroed storage from global lattice extents. |
+| `bridge_fermion(raw; owner, PEs, comm)` | Wrap an existing local array without copying. Keep the owner alive and its address fixed. |
+| `bridge_buffer(b)` | Return the shared array. Writes change `b`. |
+| `substitute_fermion!(b, source)` | Refill a standard buffer from a Julia field. |
+| `substitute_fermion!(destination, b)` | Copy values back and refresh destination halos. |
+| `from_bridge(b, source)` | Allocate and fill a new field using `source` as the storage prototype. |
+
+`Initialize_pseudofermion_fields(B[1], "Wilson")` also selects this layout
+when `B` uses `BridgeBackend()`. A prototype preserves precision, halo,
+process grid and boundary phases where available. Without a prototype,
+`from_bridge(b)` selects LatticeMatrices with default Wilson boundary phases.
+Conversions support LatticeMatrices/JACC and legacy Wilson fields. Use the
+same grid and communicator on every rank. Local indexing uses local extents.
+
+## Build the combined library
+
+Build once before starting MPI ranks. The [build reference](README.md)
+covers Make, C clients, compiler prerequisites and diagnostics. With a
+compatible existing Bridge++ build, only the wrapper needs compilation.
+Supply the directory containing `libbridge.a`, `make.inc` and `include/bridge/`.
+The archive must be compiled with `-fPIC`, MPI, OpenMP, SU(3) and standard
+C++ complex numbers. Keep the same compiler and MPI environment active.
+
+```julia
+using Gaugefields, LatticeDiracOperators
+
+bridge = "/absolute/path/to/BridgePP/build"
+root = joinpath(homedir(), "bridge-libs")
+lib = LatticeDiracOperators.build_bridge_wrapper(bridge; backend=:cpu, build_root=root)
+println(lib)
+println(basename(lib))   # libbridge_ldo.so
+@assert isfile(lib)
+```
+
+To build from source, replace the `bridge = ...` line with the call below.
+Gaugefields configures and compiles an unmodified copy of Bridge++ in a
+fresh directory. Keep the returned path for future wrapper builds.
+
+```julia
+bridge = Gaugefields.build_bridge(
+    "/absolute/path/to/BridgePP";
+    backend=:cpu,
+    cxx="mpic++",
+    cxxflags="-O3 -march=native -fopenmp -fPIC",
+    jobs=16,
+)
+```
+
+The source build accepts an MPI C++ driver name or path. Omit `cxx` and
+`cxxflags` for the backend defaults. Custom flags replace the defaults,
+including the GPU architecture options. The build adds `-fPIC` if absent.
+The wrapper reuses the compiler settings from `make.inc`. Use
+`-march=native` only if the execution nodes support the build host's
+instruction set.
+
+Pass the same backend to both calls. With an explicit `build_root`, the
+wrapper path is `<build_root>/<backend>/libbridge_ldo.so`. Each helper
+otherwise creates a separate temporary directory that survives Julia exit
+but may be removed by system cleanup. Use a fresh root for a new archive.
+Choose paths without whitespace.
+
+## Solve on Julia fields
+
+Run this complete example in a new Julia process after the CPU build.
+Replace `lib` with the printed path when using another output directory.
+The Julia Wilson operator constructs the right-hand side from a known
+solution. The Bridge++ operator solves the system. The final comparison
+checks the recovered spinor independently of the reported residual.
+
+```julia
+import JACC
+JACC.@init_backend
+using Gaugefields, LatticeDiracOperators, LinearAlgebra
+
+lib = joinpath(homedir(), "bridge-libs", "cpu", "libbridge_ldo.so")
+U = gauge_configuration((4, 4, 4, 8); start=:hot, seed=31)
+xtrue = Initialize_pseudofermion_fields(U[1], "Wilson")
+gauss_distribution_fermion!(xtrue; seed=23)
+κ = 0.12
+reference = Dirac_operator(U, xtrue, Dict("Dirac_operator" => "Wilson", "κ" => κ))
+rhs = similar(xtrue)
+mul!(rhs, reference, xtrue)
+
+ctx = BridgeContext(lib, U)
+D = BridgeDiracOperator(U, ctx; kappa=κ, solver=:BiCGStab, tolerance=1e-12)
+x = similar(rhs)
+result = solve_DinvX!(x, D, rhs)
+close(D)
+close(ctx)
+
+expected = bridge_buffer(to_bridge(xtrue))
+error_x = norm(bridge_buffer(to_bridge(x)) - expected) / norm(expected)
+@show result.residual result.nconv error_x
+@assert result.converged && result.residual <= 1e-12 && error_x < 1e-10
+```
+
+For a distributed check use the [Wilson example](../../examples/bridgepp/wilson_solver.jl),
+which reduces the squared norms over all ranks.
+
+### Clover, adjoints and multiple sources
+
+Use the following block with the same `U`, `rhs`, `xtrue` and `lib` **in place of**
+the Wilson context and solve above. Here `rhs` is an arbitrary source.
+The Wilson reference solution does not apply to the Clover operator.
+
+```julia
+ctx = BridgeContext(lib, U)
+@show bridge_solvers(ctx; fermion=:Clover)
+D = BridgeDiracOperator(U, ctx; fermion=:Clover, kappa=0.08, csw=1.2,
+                        solver=:BiCGStab, preconditioner=:EvenOdd)
+x = similar(rhs)
+direct = solve_DinvX!(x, D, rhs)
+adjoint_result = solve_DinvX!(x, D', rhs)
+normal = solve_DinvX!(x, D' * D, rhs)
+sources = [rhs, xtrue]
+solutions = map(similar, sources)
+results = solve_DinvX!(solutions, D, sources)
+close(D)
+close(ctx)
+```
+
+- `mul!(y, D, x)` applies the operator. `D'` uses γ₅ D γ₅.
+  `DdagD_operator(D)` and `D' * D` share the same normal operator.
+- A normal solve inverts D† and then D. It checks the residual of the
+  full product, applies one correction if necessary and sums the
+  constituent solver counts.
+- Batch solves run sequentially in input order. Supply equal-length
+  vectors on every rank and keep outputs separate from later inputs.
+- D owns a copy of the links and three reusable standard buffers. After
+  changing the gauge configuration, call `set_gauge!(D, U)`. Adjoint and
+  normal views borrow D and see the update. Close D before the context.
+- `solve_DinvX!` raises an error on nonconvergence. For Julia spinors the
+  destination is updated after success. Residuals are checked in double
+  precision before rounding into lower-precision destinations.
+
+## Reuse native fields
+
+The lower-level interface accepts a pair of standard spinors or two
+distinct native spinors in the same context. Run this block with `lib`,
+`U` and `rhs` from the Wilson example in a fresh process.
+
+```julia
+ctx = BridgeContext(lib, U)
+g = to_bridge_native(U, ctx)
+solver = BridgeSolver(g; kappa=0.12, solver=:BiCGStab, tolerance=1e-12)
+b = to_bridge(rhs)
+x = similar(b)
+clear_fermion!(x)
+bn = to_bridge_native(b, ctx)
+xn = to_bridge_native(x, ctx)
+result = solve!(xn, solver, bn)
+copy_bridge!(x, xn)
+close(xn)
+close(bn)
+close(solver)
+close(g)
+close(ctx)
+
+result.converged || error("Wilson solve did not converge")
+solution = similar(rhs)
+substitute_fermion!(solution, x)
+```
+
+`to_bridge_native` creates an independent C++ field. Refill a native
+spinor with `copy_bridge!(bn, b)`. Read it into an existing standard
+buffer with `copy_bridge!(b, bn)` or allocate one with `to_bridge(bn)`.
+`bridge_handle` returns a borrowed opaque handle valid while its owner is
+open. The do-block forms of `to_bridge_native`, `BridgeSolver` and
+`BridgeDiracOperator` close their handles on exit.
+
+The solver owns its own copy of the links. To replace the gauge configuration
+while a solver is open, call `copy_bridge!(g, to_bridge(Unew))` followed by
+`set_gauge!(solver, g)`. See the [reuse example](../../examples/bridgepp/solver_reuse.jl).
+
+For multiple sources, `solve!(solutions, solver, sources)` returns one
+result per source in input order. Check each result before using its
+solution. For D, both `mul!` and `solve_DinvX!` accept native spinors.
+For D† and D†D use Julia fields or standard spinors.
+
+## Solver selection and convergence
+
+Query `bridge_solvers(ctx; fermion=:Wilson)` or
+`bridge_solvers(ctx; fermion=:Clover)` collectively. Each returned named
+tuple supplies the solver and preconditioner options. For example, pass
+a Clover configuration as
+`BridgeSolver(g; fermion=:Clover, kappa=0.08, csw=1.2, config...)`.
+
+| Backend | Solvers in addition to `:BiCGStab` and `:CGNR` |
+| --- | --- |
+| Standard CPU | `:CGNE`, `:GMRES`, `:BiCGStab_L`, `:BiCGStab_DS_L`, `:BiCGStab_IDS_L` |
+| QXS and NVIDIA OpenACC | `:BiCGStab_real`, mixed-precision `:FBiCGStab` |
+
+The default `:BiCGStab` uses complex inner products. `krylov_dim` is the
+GMRES restart length (default 16) or L for BiCGStab(L) (default 2).
+`preconditioner=:EvenOdd` solves a Schur complement system and reconstructs
+the full field. For mixed precision use `solver=:FBiCGStab` with
+`preconditioner=:MixedPrecision`. The Float64 outer solve uses a Float32
+inner solver. Set `inner_solver` to `:BiCGStab` or `:CGNR`. The inner
+iteration limit defaults to 100 and the inner tolerance to `1e-4`.
+
+`solve!` reports `converged`, `residual` and `nconv`. Check convergence
+before using the output. The relative residual is ‖Dx − b‖ / ‖b‖ for the
+original system, including after even-odd reconstruction. A zero source
+returns a zero solution and zero residual. The default boundary signs
+are `(1, 1, 1, -1)`. Match the phases of LatticeMatrices spinors.
+
+Standard CPU iteration uses Bridge++ field operations and operators under
+LatticeDiracOperators control because the standard solvers in Bridge++ 2.1.3
+can terminate the calling process on iteration exhaustion. CPU counts
+record CG steps or Krylov operator applications, excluding restart residuals
+and final checks. `maxiter` limits outer cycles for GMRES and BiCGStab(L).
+QXS and OpenACC use Bridge++ ASolver classes and their method-specific
+counts. Avoid comparing iteration counts across different methods.
+
+## MPI and GPU execution
+
+Build once before launching ranks. Configure MPI.jl, the compiler and the
+launcher to use the same MPI implementation. All ranks use `MPI.COMM_WORLD`
+and call collective operations from the main thread in matching order with
+identical solver options. Close all handles before closing the context.
+Use one initialization cycle per process. MPI.jl retains finalization
+responsibility when it initializes MPI.
+
+| Backend | Requirements |
+| --- | --- |
+| `:cpu` | MPI C++ compiler and OpenMP |
+| `:qxs` | Local x divisible by 4 and y by 2. Mixed precision requires both divisible by 4. |
+| `:gpu` | NVIDIA HPC SDK and OpenACC. Use one host thread per rank. GPUs are selected by node-local rank. |
+| `Symbol("qxs-acle")` | Fujitsu SVE toolchain. This target awaits hardware validation. |
+
+Even-odd solves require even global extents and even local x. QXS requires
+local x divisible by 8 for even-odd solves. JACC selects the Julia backend
+independently. The wrapper library selects the Bridge++ backend.
+
+From the repository root, prepare the example environment with this
+checkout and the registered Gaugefields package. The commands below assume
+the wrapper uses the system MPI. Select the matching library directory.
+Each example starts a separate Julia process.
+
+```sh
+export JULIA_PROJECT="$PWD/benchmark/bridgepp"
+julia -e 'using Pkg; Pkg.develop(path=pwd()); Pkg.instantiate()'
+julia -e 'using MPIPreferences; MPIPreferences.use_system_binary()'
+export OMP_NUM_THREADS=1
+lib="$HOME/bridge-libs/cpu/libbridge_ldo.so"
+mpirun -n 2 julia examples/bridgepp/wilson_solver.jl "$lib"
+mpirun -n 2 julia examples/bridgepp/wilson_operator.jl "$lib"
+```
+
+## Two-flavor Wilson HMC
+
+The [HMC example](../../examples/bridgepp/wilson_hmc.jl) starts from a hot
+SU(3) lattice with the plaquette action at β = 5.5, κ = 0.08 and
+antiperiodic temporal fermion boundaries. It uses a trajectory of length
+1 with 50 outer fermion steps and 8 inner gauge subdivisions per step.
+The integrator is Sexton–Weingarten in PQP order.
+
+```sh
+mpirun -n 2 julia examples/bridgepp/wilson_hmc.jl "$lib" 12 3
+```
+
+The last arguments select a 12⁴ lattice and three trajectories.
+`BridgePseudofermionMDAction(pf, links, solver)` borrows a native gauge and
+solver. Keep both open. It requires an unsmeared two-flavor Wilson action,
+unit normalization, r = 1 and matching hopping parameters and boundary
+signs. Clover solves are available separately from this MD action.
+
+The following excerpt shows how to connect the action to the integrator.
+Here `pf` is the Julia `PseudofermionMDAction`, `gauge` is the gauge action,
+and `noise` and `p` hold a Wilson spinor and the refreshed momenta.
+The full example also handles Metropolis acceptance and restores the
+saved links on rejection.
+
+```julia
+fermion = BridgePseudofermionMDAction(pf, links, solver)
+actions = MDActionSet(; gauge, fermion)
+integrator = SextonWeingarten(; slow=:fermion, fast=:gauge, n_fast=8, ordering=PQP())
+driver = md_driver(U, actions; steps=50, trajectory_length=1.0, integrator)
+refresh_pseudofermion!(fermion, U, noise; seed=UInt64(23), sweep=1)
+h = md_trajectory!(U, p, driver)
+@show h.delta_hamiltonian fermion.solves fermion.max_residual
+```
+
+Julia refreshes the pseudofermion, contracts the force, integrates the
+trajectory and performs the Metropolis step. Each potential or force
+evaluation uploads the current links. For pseudofermion ϕ, the potential
+is ‖y‖² with y = γ₅ D⁻¹ γ₅ ϕ. The force also uses x = D⁻¹ y. Bridge++
+operators supply the inversions. A failed inversion stops the trajectory.
+`solves` and `max_residual` track successful inversions since refresh or reset.
+
+The [integration tests](../../test/bridgepp/) compare solutions, Hamiltonian
+changes, updated links and reversibility against Julia. The
+[benchmarks](../../benchmark/bridgepp/) include a standalone C++ program
+that runs a complete trajectory in Bridge++.
