@@ -1,5 +1,88 @@
 # Changes
 
+## v1.1.10
+
+- Require Gaugefields.jl v1.1.17 or later in the v1 series. Gaugefields owns
+  the shared library interface and the optional C wrapper for Bridge++ 2.1.3.
+  Installation and the default tests do not build or load Bridge++.
+- Add `WilsonFermion_4D_Bridge` for halo-free standard `Field_F` storage.
+  The Julia index order is `(color, x, y, z, t, spin)`. The contiguous
+  `ComplexF64` host buffer uses `(color, spin, x, y, z, t)`.
+- Support conversion to and from LatticeMatrices/JACC and legacy Wilson
+  spinors. Transfers preserve spin components, convert precision, account
+  for MPI rank ordering and refresh destination halos.
+- Add `BridgeSolver`, `bridge_solvers`, `solve!`, `mul!` and `set_gauge!`
+  for the Wilson operator. Reuse a solver across right-hand sides and link
+  updates. Query supported methods for the loaded CPU, QXS or OpenACC build.
+- Add an optional `BridgePseudofermionMDAction` for two degenerate Wilson
+  flavors and a Sexton–Weingarten HMC example.
+
+### Standard spinors
+
+The [conversion example](examples/bridgepp/conversion.jl) needs no shared
+library. Given a JuliaQCD Wilson field named `source`, the following code
+copies its values in both directions.
+
+```julia
+using Gaugefields, LatticeDiracOperators
+
+b = to_bridge(source)
+raw = bridge_buffer(b)
+destination = similar(source)
+substitute_fermion!(destination, b)
+```
+
+Use `bridge_fermion(raw; PEs, comm)` to wrap an existing local buffer
+without copying. Use `substitute_fermion!(b, source)` to refill an existing
+buffer. `from_bridge(b, source)` allocates a field like `source` and fills
+it from `b`. A gauge configuration created with `BridgeBackend()` also
+selects this spinor layout in `Initialize_pseudofermion_fields`.
+
+### Native fields and Wilson solvers
+
+Build the [optional wrapper in Gaugefields.jl](https://github.com/akio-tomiya/Gaugefields.jl/tree/master/optional/bridgepp-c)
+and supply its path explicitly. The [Wilson solve](examples/bridgepp/wilson_solver.jl)
+constructs a right-hand side with the Julia operator and checks the relative
+residual and solution error after a Bridge++ inversion.
+
+```julia
+ctx = BridgeContext(lib, U)
+links = to_bridge_native(U, ctx)
+solver = BridgeSolver(links; kappa=0.12, solver=:BiCGStab, tolerance=1e-12)
+x = similar(b)
+clear_fermion!(x)
+result = solve!(x, solver, b)
+close(solver)
+close(links)
+close(ctx)
+
+result.converged || error("Wilson inversion failed")
+solution = similar(source)
+substitute_fermion!(solution, x)
+```
+
+The result includes the relative residual and the method-specific `nconv`.
+Both spinors may instead use native storage from the same context.
+The [reuse example](examples/bridgepp/solver_reuse.jl) updates the links
+with `copy_bridge!` and refreshes the solver's copy with `set_gauge!`.
+See the [Wilson interface](src/WilsonFermion/README.md) for solver choices,
+mixed precision, MPI conventions and handle lifetimes.
+
+### Wilson HMC
+
+The [HMC example](examples/bridgepp/wilson_hmc.jl) runs two unsmeared
+Wilson flavors on a hot SU(3) lattice with the plaquette action. The default
+trajectory has length 1, 50 fermion steps and 8 gauge subdivisions per step.
+Julia refreshes the pseudofermion, contracts the force, integrates the
+trajectory and applies the Metropolis decision. Bridge++ solves the Wilson
+systems for the potential and force at the current links. A failed solve
+stops the trajectory.
+
+The [optional tests](test/bridgepp/) compare Julia and Bridge++ inversions,
+energy changes, updated links and reversibility. The [benchmarks](benchmark/bridgepp/)
+compare paired Julia trajectories and include a standalone C++ program
+that runs the entire trajectory with Bridge++.
+
 ## v1.1.9
 
 - Seed shifted BiCG with a requested shifted system, avoiding unstable unshifted seed recurrences in Wilson Sakurai–Sugiura contour solves.

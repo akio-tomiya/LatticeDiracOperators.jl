@@ -9,7 +9,8 @@ The v1 standard path is:
   `LatticeMatrices.WilsonDiracCloverOperator4D`.
 - `WilsonFermion_4D.jl`: common four-dimensional Wilson interfaces.
 
-Implementations outside this path are kept in `deprecated/` and are still
+The optional Bridge++ storage is in `WilsonFermion_4D_Bridge.jl`.
+Older implementations are kept in `deprecated/` and are still
 included for public Julia API compatibility.
 
 ## Bridge++ Wilson storage
@@ -45,7 +46,7 @@ on all ranks. Local indexing and `size(b)` use local extents.
 Use `bridge_fermion(raw; owner, PEs, comm)` to wrap an existing standard
 buffer. Keep the owner and data alive at a fixed address.
 
-With the Bridge++ API in Gaugefields, a standard gauge link also selects
+A `Gaugefields_4D_Bridge` link also selects
 this storage through `Initialize_pseudofermion_fields`. Use the same C
 wrapper session for gauge and spinor conversions. Configure MPI.jl with
 the same MPI library as the wrapper. The library selects the standard CPU,
@@ -77,6 +78,12 @@ session. Pass `bridge_handle(native)` to native C calls while it remains
 open. Use distinct source and destination handles.
 
 ## Bridge++ Wilson solvers
+
+The current wrapper accepts `fermion=:Wilson` and solves D x = b. The
+selected method changes how the system is solved. For instance, `:CGNR`
+forms the normal equations internally and reports the residual of D x = b.
+The existing Julia Wilson–clover, staggered and domain-wall operators use
+their own solver paths.
 
 Use a C wrapper exposing `bridge_solver_create_native_ex`. A native gauge
 selects the context and backend. The solver owns its own copy of the links.
@@ -142,6 +149,36 @@ from the main thread. Pass identical solver settings and each rank's local
 fields. Bridge++ handles halo communication and global reductions. Close
 the context before finalizing MPI. If Julia started MPI, Julia retains
 responsibility for finalization.
+
+## Bridge++ inversions in Wilson HMC
+
+Construct `pf` as a regular two-flavor `PseudofermionMDAction`. With a
+native gauge field and an open solver for the same Wilson operator, use
+
+```julia
+fermion = BridgePseudofermionMDAction(pf, links, solver)
+actions = MDActionSet(; gauge, fermion)
+integrator = SextonWeingarten(; slow=:fermion, fast=:gauge, n_fast=8, ordering=PQP())
+driver = md_driver(U, actions; steps=50, trajectory_length=1.0, integrator)
+refresh_pseudofermion!(fermion, U, noise; seed=UInt64(23), sweep=1)
+h = md_trajectory!(U, p, driver)
+```
+
+The provider borrows `links` and `solver`. Both must stay open. It checks
+for a full, unsmeared 4D Wilson operator with no clover term, unit
+normalization, `r=1`, matching κ and matching boundary signs. Each
+potential or force evaluation uploads the current links and calls
+`set_gauge!`. The standard buffers are reused across evaluations.
+
+For a fixed pseudofermion ϕ, the potential is ‖y‖² with
+y = γ₅ D⁻¹ γ₅ ϕ. The force also requires x = D⁻¹ y. Julia copies x back
+into a Wilson field and uses the existing Wilson force contraction.
+A failed inversion raises an error. The fields `fermion.solves` and
+`fermion.max_residual` track successful inversions since the last refresh
+or call to `reset_trajectory_state!`.
+
+See [the full HMC example](../../examples/bridgepp/wilson_hmc.jl) for
+momentum refresh, Metropolis acceptance, rollback and resource cleanup.
 
 ## Wilson--clover
 

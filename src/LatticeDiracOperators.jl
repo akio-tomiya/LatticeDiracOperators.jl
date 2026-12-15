@@ -110,11 +110,9 @@ include("./action/NHYPSmearedFermiAction.jl")
 export GeneralFermion, DdagDgeneral
 export WilsonFermion_4D_MPILattice, StaggeredFermion_4D_MPILattice
 export WilsonFermion_4D_Bridge, bridge_fermion, bridge_buffer, to_bridge, from_bridge
-@static if isdefined(Gaugefields, :BridgePP)
-    export BridgeContext, BridgeNativeField, to_bridge_native, bridge_handle, copy_bridge!
-    include("BridgePP/fermionfields.jl")
-    include("BridgePP/solvers.jl")
-end
+export BridgeContext, BridgeNativeField, to_bridge_native, bridge_handle, copy_bridge!
+include("BridgePP/fermionfields.jl")
+include("BridgePP/solvers.jl")
 export DomainwallFermion_5D_MPILattice,
     MobiusDomainwallFermion_5D_MPILattice
 export import_domainwall_physical_source!, solve_domainwall_physical_propagator!
@@ -161,7 +159,8 @@ export NHYPSmearedFermiAction, refresh_nhyp_pseudofermions!
 export SmearedFermiAction, refresh_smeared_pseudofermions!
 
 include("PseudofermionMDAction.jl")
+include("BridgePP/pseudofermion.jl")
 
-export PseudofermionMDAction, refresh_pseudofermion!, reset_trajectory_state!
+export PseudofermionMDAction, BridgePseudofermionMDAction, refresh_pseudofermion!, reset_trajectory_state!
 
 end

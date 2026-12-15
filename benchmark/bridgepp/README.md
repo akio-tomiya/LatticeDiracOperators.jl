@@ -1,0 +1,82 @@
+# Bridge++ Wilson benchmarks
+
+## Julia environment
+
+From this directory, develop the local checkout and select the same MPI
+implementation that was used to build the wrapper. For a system MPI run
+
+```sh
+julia --project=. -e 'using Pkg; Pkg.develop(path="../.."); Pkg.instantiate()'
+julia --project=. -e 'using MPIPreferences; MPIPreferences.use_system_binary()'
+export OMP_NUM_THREADS=1 JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+lib=/absolute/path/to/libbridge_c.so
+```
+
+For wrapper build instructions, see the README under
+`joinpath(pkgdir(Gaugefields), "optional", "bridgepp-c")`. Keep MPI ranks,
+CPU affinity and thread counts fixed across runs. Choose a time extent
+divisible by the rank count. Start a new process for each library.
+
+## Repeated Wilson solves
+
+```sh
+mpirun --bind-to core -n 2 julia --project=. wilson_solver.jl "$lib" 12
+```
+
+The extent L selects an L × L × L × 2L lattice. The script constructs
+a source with the Julia operator at κ = 0.12 and reuses one BiCGStab
+solver. After two warm-up solves, each `sample` row reports L, ranks, sample
+index, maximum solve time across ranks in milliseconds, `nconv` and the
+relative residual. Timing includes the wrapper's standard spinor transfers.
+The final `check` row gives the relative residual and solution error computed
+in Julia.
+
+## Paired HMC trajectories
+
+```sh
+mpirun --bind-to core -n 2 julia --project=. wilson_hmc.jl "$lib" 12 3
+```
+
+The last two arguments select the extent in all four directions and the
+number of measured trajectories. The script discards one short warm-up
+proposal. Both paths use the same hot SU(3) links, momentum, pseudofermion
+noise and acceptance draw. The order alternates between trajectories.
+The Julia path uses LatticeMatrices and CG. The other path uses Bridge++
+BiCGStab for the inversions and Julia for all other HMC operations.
+
+Both paths use the plaquette action at β = 5.5, two unsmeared Wilson
+flavors at κ = 0.08, and antiperiodic temporal fermion boundaries. A
+unit-length trajectory uses Sexton–Weingarten PQP integration with 50
+outer steps and 8 inner subdivisions. The Julia CG tolerance on the
+squared residual is 1e-24. The Bridge++ relative tolerance is 1e-12.
+
+The CSV header identifies total and MD times in seconds, each maximized
+over ranks. Total time covers momentum and pseudofermion refresh, MD,
+and the acceptance decision. It excludes driver construction and the copies
+used to restore the common input. The script checks the initial energy, ΔH,
+accept/reject decision, proposed links, solve count and residuals. It
+compares the proposals even when both are rejected. On rejection the
+saved initial configuration stays unchanged for the next pair.
+
+## Standalone Bridge++ HMC
+
+This CPU comparison uses Bridge++ 2.1.3 directly. Supply an original
+source tree with its build files. The script builds a separate copy.
+
+```sh
+export BRIDGE_SOURCE=/absolute/path/to/BridgePP-2.1.3
+export RUN=$(mktemp -d)
+bash native/build.sh
+export OMP_NUM_THREADS=1
+mpirun --bind-to core -n 2 "$RUN/native_hmc" 12 50 8 1 3 CG
+```
+
+The arguments are L, outer steps, inner subdivisions, trajectory length,
+trajectory count and solver (`CG` or `BiCGStab_Cmplx`). Bridge++ generates
+its own hot links and random numbers, integrates the two action levels and
+runs Metropolis without Julia or the wrapper. The physical parameters match
+the paired run. The independent random streams produce different trajectories.
+Compare timings across implementations and use the paired run for numerical
+agreement. Each `native` row gives L, ranks, outer and inner counts, length,
+solver, trajectory, maximum wall time in seconds for `HMC_General::update`
+and the final plaquette.

@@ -1,6 +1,6 @@
 # LatticeDiracOperators
 
-Version 1.1.9 fixes sparse Dirac-matrix construction for v1 Wilson and staggered fields and stabilizes Sakurai–Sugiura contour solves, including v1 Wilson support on CPU, GPU, and MPI; see [changes.md](changes.md).
+Version 1.1.10 adds Bridge++ Wilson spinors, optional native solvers and two-flavor Wilson HMC support. See [changes.md](changes.md).
 
 [![CI](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://akio-tomiya.github.io/LatticeDiracOperators.jl/dev/)

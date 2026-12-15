@@ -1,10 +1,7 @@
 import Gaugefields
 import LatticeMatrices: SerialCommunicator
 
-# Share the conversion API when the installed Gaugefields provides it.
-@static if isdefined(Gaugefields, :to_bridge)
-    import Gaugefields: to_bridge, from_bridge, bridge_buffer
-end
+import Gaugefields: to_bridge, from_bridge, bridge_buffer
 
 """
     WilsonFermion_4D_Bridge(nc, nx, ny, nz, nt; PEs=nothing, comm=nothing)
@@ -64,16 +61,14 @@ function WilsonFermion_4D_Bridge(nc, nx, ny, nz, nt; PEs=nothing, comm=nothing)
     return bridge_fermion(zeros(ComplexF64, nc, 4, (dims .÷ grid)...); PEs=grid, comm)
 end
 
-@static if isdefined(Gaugefields, :Gaugefields_4D_Bridge)
-    function Initialize_WilsonFermion(u::Gaugefields.Gaugefields_4D_Bridge; nowing=true)
-        nowing || throw(ArgumentError("Bridge++ Field_F storage has no halo"))
-        return WilsonFermion_4D_Bridge(u.NC, u.NX, u.NY, u.NZ, u.NT; u.PEs, u.comm)
-    end
-    function Initialize_pseudofermion_fields(u::Gaugefields.Gaugefields_4D_Bridge,
-                                            family::String; kwargs...)
-        family == "Wilson" || throw(ArgumentError("Field_F requires a Wilson spinor"))
-        return Initialize_WilsonFermion(u; kwargs...)
-    end
+function Initialize_WilsonFermion(u::Gaugefields.Gaugefields_4D_Bridge; nowing=true)
+    nowing || throw(ArgumentError("Bridge++ Field_F storage has no halo"))
+    return WilsonFermion_4D_Bridge(u.NC, u.NX, u.NY, u.NZ, u.NT; u.PEs, u.comm)
+end
+function Initialize_pseudofermion_fields(u::Gaugefields.Gaugefields_4D_Bridge,
+                                        family::String; kwargs...)
+    family == "Wilson" || throw(ArgumentError("Field_F requires a Wilson spinor"))
+    return Initialize_WilsonFermion(u; kwargs...)
 end
 
 bridge_buffer(x::WilsonFermion_4D_Bridge) = x.f

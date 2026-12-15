@@ -41,12 +41,10 @@ const D = LatticeDiracOperators.Dirac_operators
     substitute_fermion!(dup, expected)
     @test bridge_buffer(dup) == raw
     @test convert_to_normalvector(dup) == expected
-    if isdefined(Gaugefields, :BridgeBackend)
-        U = gauge_configuration(dims; backend=BridgeBackend(), process_grid=grid, comm)
-        z = Initialize_pseudofermion_fields(U[1], "Wilson")
-        @test z isa WilsonFermion_4D_Bridge
-        @test z.PN == pn && z.coords == coords && iszero(bridge_buffer(z))
-    end
+    U = gauge_configuration(dims; backend=BridgeBackend(), process_grid=grid, comm)
+    z = Initialize_pseudofermion_fields(U[1], "Wilson")
+    @test z isa WilsonFermion_4D_Bridge
+    @test z.PN == pn && z.coords == coords && iszero(bridge_buffer(z))
     for singleprecision in (false, true)
         x = WilsonFermion_4D_MPILattice(3, dims...; PEs=grid, comm, singleprecision)
         y = from_bridge(b, x)

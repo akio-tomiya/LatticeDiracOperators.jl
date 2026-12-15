@@ -14,11 +14,20 @@ lib=/path/to/libbridge_c.so
 julia test_julia_serial.jl "$lib"
 julia test_julia_wilson.jl "$lib"
 julia test_julia.jl "$lib"
+julia test_hmc.jl "$lib"
 mpirun -n 2 julia test_julia_wilson.jl "$lib"
 mpirun -n 2 julia test_julia.jl "$lib"
+mpirun -n 2 julia test_hmc.jl "$lib"
 ```
 
 The serial test lets the wrapper initialize MPI. The Wilson test builds
 the right-hand side with the Julia operator and checks the solution error
 and residual across ranks. The integration test exercises field transfers,
 solver selection, nonconvergence and resource lifetimes.
+
+The short HMC test compares initial energies, energy changes, links
+and reversibility on a 4⁴ lattice. It also checks incompatible operators,
+closed handles and failed inversions. Use the [benchmarks](../../benchmark/bridgepp/)
+for longer trajectories. Only the standard spinor conversion tests in
+`../bridge_fermions.jl` run in the default suite. They require no shared
+library.
