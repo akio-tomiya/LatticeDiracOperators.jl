@@ -44,8 +44,11 @@ int bridge_solver_set_gauge_field_g(BridgeSolver *solver, const double *gauge,
 /* Spinors use the Chiral basis and have 24 doubles per site. Re at 2*(color + 3*spin + 12*site),
    Im at offset +1. Input and output may alias. All buffers are on the host. */
 int bridge_apply(BridgeSolver *solver, double *out, const double *source);
-/* Solve D x = b. Returns ||D x - b||/||b|| and a solver-specific
-   count. Check for BRIDGE_NOT_CONVERGED before using the result. */
+/* Both bridge_solve and bridge_solve_native call Bridge++ directly.
+   WARNING: standard CPU solvers in Bridge++ 2.1.3 call exit(EXIT_FAILURE)
+   on iteration exhaustion, terminating the caller without returning a status.
+   A returning solve reports ||D x - b||/||b|| and a method-specific count.
+   Use the solution only on BRIDGE_OK. */
 int bridge_solve(BridgeSolver *solver, double *solution, const double *source,
                  double *relative_residual, int *nconv);
 

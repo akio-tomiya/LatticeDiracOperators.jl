@@ -189,6 +189,12 @@ solver tolerances, contour coordinates, and host memory requirements.
 
 ## Optional Bridge++ integration
 
+!!! warning "Standard CPU solver failure terminates the process"
+    Bridge++ 2.1.3 calls `exit(EXIT_FAILURE)` if a standard CPU solve
+    exhausts its iterations without converging. Julia cannot catch this
+    exit. An MPI job may also terminate. Test the iteration limit and
+    tolerance in a separate process before starting a long run.
+
 Gaugefields.jl v1.1.18 provides the runtime and gauge storage.
 LatticeDiracOperators.jl adds Wilson spinors, Wilson and Clover solvers,
 and an unsmeared two-flavor Wilson HMC action. Standard spinors use a

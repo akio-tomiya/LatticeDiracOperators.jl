@@ -6,8 +6,9 @@
   combined gauge and fermion wrapper for unmodified Bridge++ builds.
 - Add standard `Field_F` storage and conversions between Julia Wilson
   spinors and native CPU, QXS and NVIDIA OpenACC fields.
-- Add Wilson and Wilson-Clover solvers with even-odd preconditioning,
-  backend-specific solver selection and full-system residual checks.
+- Call Bridge++ solvers directly for Wilson and Wilson-Clover with even-odd
+  preconditioning and full-system residual checks. Standard CPU solvers in
+  Bridge++ 2.1.3 terminate the process on iteration exhaustion.
 - Add `BridgeDiracOperator` for D, D†, D†D and multiple right-hand sides.
 - Add `BridgePseudofermionMDAction` for unsmeared two-flavor Wilson HMC.
 - Add a [Bridge++ guide](optional/bridgepp-c/bridge.md),

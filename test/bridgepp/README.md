@@ -35,7 +35,10 @@ julia test_build.jl /path/to/BridgePP cpu mpicxx "-O2 -std=gnu++14 -fopenmp"
 The serial test lets the wrapper initialize MPI. The Wilson test builds
 the right-hand side with the Julia operator and checks the solution error
 and residual across ranks. The integration test exercises field transfers,
-solver selection, nonconvergence and resource lifetimes.
+solver selection and resource lifetimes. On QXS and OpenACC the tests
+also exercise recoverable iteration exhaustion. On standard CPU,
+Bridge++ 2.1.3 terminates the process in this case. The wrapper's
+`make check` verifies that behavior in an isolated process.
 
 The operator test compares D, D† and D†D with the Julia implementation.
 It checks sequential solves, updated links, native and standard spinors,
@@ -43,7 +46,7 @@ zero sources, boundary mismatches and inconsistent batch sizes across ranks.
 
 The short HMC test compares initial energies, energy changes, links
 and reversibility on a 4⁴ lattice. It also checks incompatible operators,
-closed handles and failed inversions. Use the [benchmarks](../../benchmark/bridgepp/)
+closed handles and recoverable failures on packed backends. Use the [benchmarks](../../benchmark/bridgepp/)
 for longer trajectories. Only the standard spinor conversion tests in
 `../bridge_fermions.jl` run in the default suite. They require no shared
 library.

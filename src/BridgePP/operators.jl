@@ -8,6 +8,7 @@ Create a Wilson or Wilson-Clover operator with a private copy of the links and t
 of [`BridgeSolver`](@ref). Use `set_gauge!(D, U)` after updating the links.
 `D'` and `DdagD_operator(D)` borrow the solver and its work buffers.
 Use one operator per simultaneous call. Close D before closing ctx.
+Standard CPU solvers in Bridge++ 2.1.3 can terminate Julia on nonconvergence.
 """
 struct BridgeDiracOperator{S,F} <: Dirac_operator{4}
     solver::S
@@ -136,23 +137,15 @@ function _bridge_solve!(out, A::BridgeNormal, b)
         clear_fermion!(out)
         return (; converged=true, residual=0.0, nconv=0)
     end
-    nconv = 0
-    # Apply the inverse to b, then to the residual if the two individual
-    # tolerances do not suffice for the product. Keep b for the true residual.
-    for pass in 1:2
-        nconv += _bridge_solve!(w, D', w).nconv
-        nconv += _bridge_solve!(w, D, w).nconv
-        if pass == 1
-            substitute_fermion!(out, w)
-        else
-            bridge_buffer(out) .+= bridge_buffer(w)
-        end
-        _bridge_apply!(w, A, out)
-        bridge_buffer(w) .= bridge_buffer(b) .- bridge_buffer(w)
-        residual = sqrt(norm2(w) / b2)
-        residual <= D.solver.tolerance && return (; converged=true, residual, nconv)
-        pass == 2 && error("Bridge++ D†D inversion failed with relative residual $residual")
-    end
+    # Compose the two upstream solves once and verify the full product.
+    first = _bridge_solve!(w, D', w)
+    second = _bridge_solve!(out, D, w)
+    _bridge_apply!(w, A, out)
+    bridge_buffer(w) .-= bridge_buffer(b)
+    residual = sqrt(norm2(w) / b2)
+    residual <= D.solver.tolerance ||
+        error("Bridge++ D†D inversion failed with relative residual $residual")
+    return (; converged=true, residual, nconv=first.nconv + second.nconv)
 end
 
 # The native C path bypasses the Julia spinor staging buffers.
@@ -197,7 +190,8 @@ end
 Solve one system per Wilson source, in order, using the same Bridge++ solver.
 A can be D, D' or DdagD_operator(D). Use independent output buffers, with
 the same number of sources on every rank. Returns one result per source.
-A failed inversion raises an error before copying that solution.
+A failed residual check raises an error before copying that solution.
+On standard CPU, Bridge++ 2.1.3 exits the process on iteration exhaustion.
 """
 function solve_DinvX!(xs::AbstractVector{<:_WilsonSpinor}, A::_BridgeOperator,
                       bs::AbstractVector{<:_WilsonSpinor})

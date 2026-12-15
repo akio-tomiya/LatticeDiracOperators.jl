@@ -9,6 +9,10 @@ Use the [Make instructions](README.md) or the [Julia build guide](bridge.md#buil
 the gauge runtime in the same shared object. Pass one explicit absolute
 path to Julia for the entire process.
 
+Standard CPU solvers in Bridge++ 2.1.3 exit the calling process on
+iteration exhaustion. Run failure checks in a separate process.
+`make check` isolates the CPU exit test and checks its diagnostic.
+
 1. Prefer a compatible Bridge++ build directory containing `make.inc`,
    `include/bridge/` and a position-independent `libbridge.a`. Alternatively
    use a source tree with a Makefile or configuration script. Never patch

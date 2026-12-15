@@ -11,7 +11,7 @@ include $(GF)/wrapper.mk
 all: $(LIB) $(DIR)/test_wilson $(DIR)/example
 
 SOURCES := $(GF)/src/bridge_c.cpp src/bridge_fermion.cpp
-HEADERS := $(GF)/include/bridge_c.h $(GF)/src/bridge_internal.hpp include/bridge_fermion_c.h src/cpu_krylov.hpp
+HEADERS := $(GF)/include/bridge_c.h $(GF)/src/bridge_internal.hpp include/bridge_fermion_c.h
 $(LIB): $(SOURCES) $(HEADERS) $(GF)/exports.map exports.map
 	$(CXX) $(CXXFLAGS) -fPIC -Iinclude -I$(GF)/include -I$(GF)/src -shared -Wl,-z,defs -Wl,--version-script=$(GF)/exports.map -Wl,--version-script=exports.map -o $@ $(SOURCES) $(LDLIBS)
 
@@ -32,6 +32,12 @@ $(DIR)/test_mpi: tests/test_wilson.c $(LIB)
 
 check: all
 	OMP_NUM_THREADS=1 $(DIR)/test_wilson
+ifeq ($(BACKEND),cpu)
+	@status=0; OMP_NUM_THREADS=1 $(DIR)/test_wilson --exhaust >$(DIR)/exhaust.log 2>&1 || status=$$?; \
+	test "$$status" = 1 && grep -qF 'Solver_BiCGStab_Cmplx: not converged' $(DIR)/exhaust.log || \
+	{ cat $(DIR)/exhaust.log; exit 1; }
+	@echo "Verified Bridge++ CPU exit on iteration exhaustion."
+endif
 
 check-mpi: $(DIR)/test_mpi
 	OMP_NUM_THREADS=1 $(MPIRUN) -n 2 $(DIR)/test_mpi 2

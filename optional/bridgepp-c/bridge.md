@@ -18,6 +18,15 @@ contains the Gaugefields runtime and exposes gauge ABI 2 and fermion ABI 1.
 Use this one library for the entire process. The standalone Gaugefields
 library `libbridge_c.so` only provides gauge storage and runtime operations.
 
+> [!WARNING]
+> **A failed solve can terminate Julia.** On the standard CPU backend,
+> Bridge++ 2.1.3 calls `exit(EXIT_FAILURE)` if a solver exhausts its
+> iterations without converging. The Julia or C process exits immediately.
+> An MPI launcher may then terminate the entire job. This applies to HMC
+> as well. Julia cannot catch this exit or return a convergence flag.
+> Test `maxiter` and `tolerance` on representative inputs in a separate
+> process before starting a long run. Save checkpoints between trajectories.
+
 ## Standard spinors
 
 Run this example with Gaugefields, LatticeDiracOperators and JACC. It
@@ -172,17 +181,17 @@ close(ctx)
 
 - `mul!(y, D, x)` applies the operator. `D'` uses γ₅ D γ₅.
   `DdagD_operator(D)` and `D' * D` share the same normal operator.
-- A normal solve inverts D† and then D. It checks the residual of the
-  full product, applies one correction if necessary and sums the
-  constituent solver counts.
+- A normal solve inverts D† and then D once each. It sums the two solver
+  counts and checks the residual of the full product. A failed check
+  raises an error without retrying.
 - Batch solves run sequentially in input order. Supply equal-length
   vectors on every rank and keep outputs separate from later inputs.
 - D owns a copy of the links and three reusable standard buffers. After
   changing the gauge configuration, call `set_gauge!(D, U)`. Adjoint and
   normal views borrow D and see the update. Close D before the context.
-- `solve_DinvX!` raises an error on nonconvergence. For Julia spinors the
-  destination is updated after success. Residuals are checked in double
-  precision before rounding into lower-precision destinations.
+- If Bridge++ returns and the residual check fails, `solve_DinvX!` raises
+  an error. It updates Julia spinors only after success. Residuals are
+  checked in double precision before rounding into lower-precision fields.
 
 ## Reuse native fields
 
@@ -255,13 +264,28 @@ original system, including after even-odd reconstruction. A zero source
 returns a zero solution and zero residual. The default boundary signs
 are `(1, 1, 1, -1)`. Match the phases of LatticeMatrices spinors.
 
-Standard CPU iteration uses Bridge++ field operations and operators under
-LatticeDiracOperators control because the standard solvers in Bridge++ 2.1.3
-can terminate the calling process on iteration exhaustion. CPU counts
-record CG steps or Krylov operator applications, excluding restart residuals
-and final checks. `maxiter` limits outer cycles for GMRES and BiCGStab(L).
-QXS and OpenACC use Bridge++ ASolver classes and their method-specific
-counts. Avoid comparing iteration counts across different methods.
+### What happens at the iteration limit
+
+Bridge++ performs all Krylov iterations. The standard CPU backend uses
+`Solver` with `maximum_number_of_iteration = maxiter` (default 1000)
+and `maximum_number_of_restart = 1` (one pass). For GMRES and BiCGStab(L)
+the limit counts outer cycles. The method-specific `nconv` returned by
+Bridge++ can exceed `maxiter`.
+
+For even-odd reconstruction, CGNR or CGNE, the wrapper requests one tenth
+of the target tolerance from the underlying solver, bounded below by the
+Bridge++ precision threshold. It checks the reconstructed solution against
+the original tolerance.
+
+- **Standard CPU** — Bridge++ 2.1.3 prints `not converged` and exits on
+  iteration exhaustion. Neither `solve!` nor `solve_DinvX!` returns.
+- **QXS and OpenACC** — the wrapper requests return on exhaustion from
+  Bridge++ `ASolver`. If the full residual exceeds the tolerance or is
+  nonfinite, `solve!` reports `converged=false`. Discard the solution.
+  For example, packed BiCGStab can break down on the identity operator.
+
+The wrapper checks the full residual whenever the solver returns. It
+does not run a fallback solver or retry a failed inversion.
 
 ## MPI and GPU execution
 
@@ -336,7 +360,9 @@ Julia refreshes the pseudofermion, contracts the force, integrates the
 trajectory and performs the Metropolis step. Each potential or force
 evaluation uploads the current links. For pseudofermion ϕ, the potential
 is ‖y‖² with y = γ₅ D⁻¹ γ₅ ϕ. The force also uses x = D⁻¹ y. Bridge++
-operators supply the inversions. A failed inversion stops the trajectory.
+solvers perform the inversions. A failed residual check stops the trajectory.
+The [CPU exit behavior](#what-happens-at-the-iteration-limit) also applies
+to every inversion during a trajectory.
 `solves` and `max_residual` track successful inversions since refresh or reset.
 
 The [integration tests](../../test/bridgepp/) compare solutions, Hamiltonian

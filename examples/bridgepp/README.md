@@ -12,8 +12,10 @@ For the other examples, use an environment with MPI.jl, JACC, Gaugefields
 and LatticeDiracOperators. The [benchmark environment](../../benchmark/bridgepp/)
 is one option. Build the [combined C wrapper](../../optional/bridgepp-c/bridge.md#build-the-combined-library).
 The commands below assume the wrapper uses the system MPI.
-Start a fresh Julia process
-for each example and supply the library path explicitly.
+Start a fresh Julia process for each example and supply the library path
+explicitly. On standard CPU, Bridge++ 2.1.3
+[terminates the process](../../optional/bridgepp-c/bridge.md#what-happens-at-the-iteration-limit)
+if a solver exhausts its iterations.
 
 ```sh
 export JULIA_PROJECT="$PWD/benchmark/bridgepp"

@@ -6,6 +6,12 @@ together with this package's fermion, operator and solver sources. It links
 one copy of Bridge++ into the library. Pass that same file to `BridgeContext`
 on every rank. Skip the standalone Gaugefields build when using this library.
 
+> [!WARNING]
+> On the standard CPU backend, Bridge++ 2.1.3 calls `exit(EXIT_FAILURE)`
+> on iteration exhaustion. This terminates the calling C or Julia process
+> and may end the MPI job. No status code reaches the caller in this case.
+> See [iteration limits](bridge.md#what-happens-at-the-iteration-limit).
+
 Agent build instructions are in [SKILL.md](SKILL.md).
 
 The wrapper is optional. Installation and the default Julia tests require
@@ -110,7 +116,9 @@ the launcher with `make check-mpi MPIRUN=mpiexec` if necessary.
 
 The example solves a Wilson point source. The C tests compare an independent
 Wilson stencil, round-trip standard and native fields and check convergence,
-iteration limits and handle lifetimes. `check-mpi` runs two ranks.
+iteration limits and handle lifetimes. On the standard CPU backend,
+`make check` also launches a separate process with a one-iteration limit
+and verifies its exit status and diagnostic. `check-mpi` runs two ranks.
 
 ### QXS and NVIDIA builds
 
@@ -216,11 +224,9 @@ and Wilson HMC.
   ranks in MPI_COMM_WORLD. Close every handle before shutting down the
   context. The process that started MPI retains finalization responsibility.
   Start a fresh process to switch libraries.
-- The standard CPU solvers in Bridge++ 2.1.3 can terminate the process
-  on iteration exhaustion. The [CPU iteration routines](src/cpu_krylov.hpp)
-  use Bridge++ fields, reductions and Wilson or Clover operators. They
-  return control to Julia or C on nonconvergence. Counts and timing can
-  differ from the standalone Bridge++ solvers.
+- Standard CPU solves call the Bridge++ `Solver` classes directly. The
+  wrapper passes the iteration limit and squared tolerance to Bridge++.
+  It checks the full residual when the solver returns.
 - QXS and OpenACC use Bridge++ ASolver classes. The OpenACC Clover adapter
   forms the adjoint from D and gamma-five to preserve Chiral spin signs.
   It uses the same composition for the normal operator in CGNR.

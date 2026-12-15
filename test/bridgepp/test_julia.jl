@@ -71,8 +71,11 @@ function test_solver_selection(g, x, y, source)
     end
     s = BridgeSolver(g; kappa=0.07, maxiter=1)
     try
-        r = solve!(x, s, y)
-        @test !r.converged && r.residual > 1e-12
+        # The CPU exit path is exercised in a separate process by make check.
+        if any(c -> c.solver == :BiCGStab_real, configs)
+            r = solve!(x, s, y)
+            @test !r.converged && r.residual > 1e-12
+        end
     finally
         close(s)
     end

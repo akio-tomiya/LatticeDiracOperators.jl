@@ -86,7 +86,9 @@ end
     @test set_gauge!(D, V) === D
     check_operator(D', Dirac_operator(V, x, params)', [x])
     BridgeDiracOperator(U, ctx; kappa=0.12, maxiter=1) do short
-        @test_throws ErrorException solve_DinvX!(similar(x), short, x)
+        if any(c -> c.solver == :BiCGStab_real, bridge_solvers(ctx))
+            @test_throws ErrorException solve_DinvX!(similar(x), short, x)
+        end
         @test_throws ArgumentError short' * D
     end
     BridgeDiracOperator(U, ctx; kappa=0.12, boundary=(1, 1, 1, 1)) do periodic

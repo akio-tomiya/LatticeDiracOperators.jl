@@ -33,10 +33,12 @@ function check_wilson_md(lib)
         other = PseudofermionMDAction(FermiAction(D, Dict("Nf" => 2)), similar(noise))
         @test_throws ArgumentError BridgePseudofermionMDAction(other, links, solver)
     end
-    BridgeSolver(links; kappa, maxiter=1, tolerance=1e-14) do short
-        bad = BridgePseudofermionMDAction(pf, links, short)
-        w = md_action_workspace(bad, U)
-        @test_throws ErrorException md_potential(bad, U, w)
+    if any(c -> c.solver == :BiCGStab_real, bridge_solvers(ctx))
+        BridgeSolver(links; kappa, maxiter=1, tolerance=1e-14) do short
+            bad = BridgePseudofermionMDAction(pf, links, short)
+            w = md_action_workspace(bad, U)
+            @test_throws ErrorException md_potential(bad, U, w)
+        end
     end
 
     actions = MDActionSet(; gauge, fermion=action)

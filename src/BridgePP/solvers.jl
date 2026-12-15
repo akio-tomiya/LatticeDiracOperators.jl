@@ -26,6 +26,10 @@ Own a solver and a copy of a native gauge field. Use the same settings on
 all ranks. Call `close` before closing the context, or use the do-block form.
 For `:FBiCGStab` specify `preconditioner=:MixedPrecision`. The default inner
 solve uses Float32 BiCGStab with tolerance 1e-4 and at most 100 iterations.
+
+!!! warning
+    Standard CPU solvers in Bridge++ 2.1.3 terminate the calling process on
+    iteration exhaustion. Julia cannot catch this exit. An MPI job may also stop.
 """
 mutable struct BridgeSolver{C}
     context::C
@@ -124,6 +128,8 @@ end
 Solve D x = b in standard or native storage. Return `converged`, `residual`
 (the full relative residual) and a method-specific `nconv`.
 Check `converged` before using x. CPU GMRES and BiCGStab(L) limit outer cycles.
+On standard CPU, Bridge++ 2.1.3 exits the process on iteration exhaustion
+before this function can return a result.
 """
 function solve!(x::_BridgeSpinor, s::BridgeSolver, b::_BridgeSpinor)
     dst, src = _solver_buffers(s, x, b)

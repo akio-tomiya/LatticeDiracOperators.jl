@@ -97,9 +97,15 @@ using Clover = Fopr_Clover;
 using WilsonEO = Fopr_Wilson_eo;
 using CloverEO = Fopr_Clover_eo;
 using EvenOddOperator = Fopr_eo;
-#include "cpu_krylov.hpp"
+#include "Solver/solver_BiCGStab_Cmplx.h"
+#include "Solver/solver_CGNR.h"
+#include "Solver/solver_CGNE.h"
+#include "Solver/solver_GMRES_m_Cmplx.h"
+#include "Solver/solver_BiCGStab_L_Cmplx.h"
+#include "Solver/solver_BiCGStab_DS_L_Cmplx.h"
+#include "Solver/solver_BiCGStab_IDS_L_Cmplx.h"
 using Wilson = Fopr_Wilson;
-using LinearSolver = CpuKrylov;
+using LinearSolver = Solver;
 #endif
 
 using namespace bridge_internal;
@@ -239,6 +245,20 @@ ASolver<F> *packed_solver(AFopr<F> *op, int method, int iterations, double tol) 
     complex_solver->set_parameters(iterations, stop);
     return complex_solver;
 }
+#else
+// Use Bridge++ directly, including on builds without factory registration.
+Solver *cpu_solver(Fopr *op, int method) {
+    switch (method) {
+    case BRIDGE_BICGSTAB:       return new Solver_BiCGStab_Cmplx(op);
+    case BRIDGE_CGNR:           return new Solver_CGNR(op);
+    case BRIDGE_CGNE:           return new Solver_CGNE(op);
+    case BRIDGE_GMRES:          return new Solver_GMRES_m_Cmplx(op);
+    case BRIDGE_BICGSTAB_L:     return new Solver_BiCGStab_L_Cmplx(op);
+    case BRIDGE_BICGSTAB_DS_L:  return new Solver_BiCGStab_DS_L_Cmplx(op);
+    case BRIDGE_BICGSTAB_IDS_L: return new Solver_BiCGStab_IDS_L_Cmplx(op);
+    default: throw std::invalid_argument("unknown Bridge++ CPU solver");
+    }
+}
 #endif
 } // namespace
 
@@ -342,7 +362,6 @@ struct EvenOdd {
 
 struct BridgeSolver {
     double tolerance;
-    int limit;
     Field_G gauge;
     Field_F b, x;
     std::unique_ptr<AFopr<NativeField>> op;
@@ -359,7 +378,7 @@ struct BridgeSolver {
 
     BridgeSolver(double kappa, const int *bc, int iterations, double tol,
                  const BridgeSolverOptions& opts, int fermion, double csw)
-        : tolerance(tol), limit(iterations), gauge(CommonParameters::Nvol(), 4) {
+        : tolerance(tol), gauge(CommonParameters::Nvol(), 4) {
         auto params = wilson_parameters(kappa, bc);
         const bool clover = fermion == BRIDGE_WILSON_CLOVER;
         if (clover) {
@@ -394,7 +413,17 @@ struct BridgeSolver {
             solver.reset(packed_solver<NativeField>(system, opts.method, iterations, tol));
         }
 #else
-        solver.reset(new CpuKrylov(system, opts.method, opts.krylov_dim, iterations, tol));
+        solver.reset(cpu_solver(system, opts.method));
+        Parameters p;
+        p.set_string("verbose_level", "Crucial");
+        p.set_int("maximum_number_of_iteration", iterations);
+        p.set_int("maximum_number_of_restart", 1);
+        p.set_double("convergence_criterion_squared", tol * tol);
+        p.set_bool("use_initial_guess", false);
+        p.set_double("Omega_tolerance", 0.7);
+        p.set_int("number_of_orthonormal_vectors", opts.krylov_dim);
+        p.set_double("tolerance_for_DynamicSelection_of_L", 0.1);
+        solver->set_parameters(p);
 #endif
     }
 
@@ -465,7 +494,8 @@ struct BridgeSolver {
 #endif
         {
             if (residual) {
-                // Negative input count requests a return on iteration exhaustion.
+                // ASolver accepts a negative input count for recoverable exhaustion.
+                // Standard Bridge++ 2.1.3 Solver classes exit on nonconvergence.
                 int iterations = -1;
                 double diff = 0;
                 if (eo) eo->solve(*solver, dst, rhs, iterations, diff);
@@ -474,20 +504,6 @@ struct BridgeSolver {
                 op->mult(*check, dst);
                 axpy(*check, -1.0, rhs);
                 diff = std::sqrt(check->norm2() / norm_sq);
-#ifdef BRIDGE_PACKED_FIELDS
-                // Packed BiCGStab can form 0/0 on an exact first step.
-                // Check the one-dimensional solution before returning failure.
-                if (!std::isfinite(diff)) {
-                    op->mult(*check, rhs);
-                    const double denom = check->norm2();
-                    dst.set(0.0);
-                    if (denom > 0) axpy(dst, dotc(*check, rhs) / denom, rhs);
-                    op->mult(*check, dst);
-                    axpy(*check, -1.0, rhs);
-                    diff = std::sqrt(check->norm2() / norm_sq);
-                }
-                if (iterations <= 0 && diff > tolerance) iterations = 2 * limit + 1;
-#endif
 #pragma omp master
                 {
                     *count = iterations;
