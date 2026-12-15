@@ -22,6 +22,11 @@ mpirun -n 2 julia test_operators.jl "$lib"
 mpirun -n 2 julia test_hmc.jl "$lib"
 ```
 
+To test compilation separately, run `julia test_build.jl /path/to/build cpu`.
+Supply a Bridge++ source directory instead to include the upstream build.
+The test builds both wrappers, checks their ABI versions and verifies that
+the input archive and configuration timestamps stay unchanged.
+
 The serial test lets the wrapper initialize MPI. The Wilson test builds
 the right-hand side with the Julia operator and checks the solution error
 and residual across ranks. The integration test exercises field transfers,

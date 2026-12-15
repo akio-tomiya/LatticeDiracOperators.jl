@@ -3,7 +3,7 @@
 ## v1.1.10
 
 - Require Gaugefields.jl v1.1.18 or later in the v1 series. Build the
-  [combined Bridge++ 2.1.3 wrapper](optional/bridgepp-c/) in this package.
+  [combined Bridge++ wrapper](optional/bridgepp-c/) in this package.
   It links the Gaugefields runtime and gauge code with the fermion and
   solver code in one `libbridge_ldo.so`. Pass its path to `BridgeContext`.
   The standalone Gaugefields library supports gauge operations only.
@@ -20,9 +20,14 @@
   full solution and check the original residual after a half-volume solve.
   Reuse a solver across right-hand sides and link updates. Query supported
   methods with `bridge_solvers(ctx; fermion=:Clover)`.
-- Patch the staged Bridge++ 2.1.3 OpenACC Clover kernel to apply the
-  Chiral gamma-five signs for H. This affects CGNR and mixed-precision
-  FBiCGStab with an inner CGNR solve.
+- Link an existing unmodified Bridge++ build with
+  `LatticeDiracOperators.build_bridge_wrapper(bridge)`. For a fresh archive
+  run `bridge = Gaugefields.build_bridge(source)` first. Pass the same
+  `backend` to both functions. No Bridge++ source changes are required.
+- Keep standard CPU iteration and convergence control in this wrapper to
+  return on iteration exhaustion. Use Bridge++ operators and field arithmetic.
+  QXS and OpenACC use Bridge++ ASolver classes. Compose the OpenACC Clover
+  adjoint from D and gamma-five and check full residuals on every backend.
 - Keep native four-spinors in `BridgeNativeFermion{:Wilson}`. Both operators
   use this layout. The [C API](optional/bridgepp-c/include/bridge_fermion_c.h)
   has separate opaque handles for gauge fields and spinors.

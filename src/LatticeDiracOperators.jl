@@ -111,6 +111,7 @@ export GeneralFermion, DdagDgeneral
 export WilsonFermion_4D_MPILattice, StaggeredFermion_4D_MPILattice
 export WilsonFermion_4D_Bridge, bridge_fermion, bridge_buffer, to_bridge, from_bridge
 export BridgeContext, BridgeNativeGaugefield, BridgeNativeFermion, to_bridge_native, bridge_handle, copy_bridge!
+include("BridgePP/build.jl")
 include("BridgePP/capi.jl")
 include("BridgePP/fermionfields.jl")
 include("BridgePP/solvers.jl")

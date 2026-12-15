@@ -122,8 +122,8 @@ end
     solve!(x, solver::BridgeSolver, b)
 
 Solve D x = b in standard or native storage. Return `converged`, `residual`
-(the relative residual) and Bridge++'s method-specific `nconv`.
-On iteration exhaustion, x holds the last iterate.
+(the full relative residual) and a method-specific `nconv`.
+Check `converged` before using x. CPU GMRES and BiCGStab(L) limit outer cycles.
 """
 function solve!(x::_BridgeSpinor, s::BridgeSolver, b::_BridgeSpinor)
     dst, src = _solver_buffers(s, x, b)

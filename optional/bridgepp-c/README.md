@@ -11,15 +11,71 @@ Agent build instructions are in [SKILL.md](SKILL.md).
 The wrapper is optional. Installation and the default Julia tests require
 no C compiler or Bridge++ library.
 
+## Build from Julia
+
+Use an existing Bridge++ build directory containing `libbridge.a`, `make.inc`
+and `include/bridge/`. The archive must contain position-independent code
+(`-fPIC`) for the selected backend. Use the MPI, OpenMP, SU(3) and
+standard C++ complex settings of the supplied build script. Keep the compiler and MPI environment
+used to build it. The wrapper reads the build configuration and links the
+archive into the shared library. It never runs Make inside the supplied tree.
+
+```julia
+using Gaugefields, LatticeDiracOperators
+
+bridge = "/absolute/path/to/BridgePP/build"
+lib = LatticeDiracOperators.build_bridge_wrapper(bridge; backend=:cpu)
+println(lib)
+```
+
+To build Bridge++ from source first, replace the `bridge = ...` line with
+
+```julia
+bridge = Gaugefields.build_bridge("/absolute/path/to/BridgePP"; backend=:cpu, jobs=8)
+```
+
+`build_bridge` returns a directory. `build_bridge_wrapper` returns
+an absolute library path for `BridgeContext(lib, U)`. Call them once before
+starting MPI ranks. Use the same `backend` for both steps. Supported choices
+are `:cpu`, `:qxs`, `Symbol("qxs-acle")` and `:gpu`. Pass `gpu_arch="cc90"`
+to `build_bridge` for H100. Both functions accept `build_root`. By default,
+each creates a separate temporary directory that persists after Julia exits.
+Choose a fresh root for a new archive. Reuse the directory returned by
+`build_bridge` to rebuild wrappers without recompiling Bridge++.
+
+## Link an existing archive with Make
+
+Run from this wrapper directory with a writable output root. Set
+`GF_WRAPPER` as described below for a C-only build.
+
+```sh
+export BRIDGE_BUILD=/absolute/path/to/BridgePP/build
+export BUILD_ROOT="$HOME/bridgepp-build/ldo"
+export BACKEND=cpu OMP_NUM_THREADS=1
+make wrapper
+lib="$BUILD_ROOT/$BACKEND/libbridge_ldo.so"
+make check
+make check-mpi
+```
+
+A linker diagnostic about relocations or `-fPIC` means that a compatible
+archive is needed. Build a fresh archive in another directory. When moving
+to a new Bridge++ release, verify its generated `make.inc`, headers and C++
+API with the optional tests. These instructions were tested with 2.1.3.
+No patches or exact version checks are applied. Use an output root outside
+the source and archive directories. For manual loading keep the library
+resident until process exit. Bridge++ 2.1.3 installs a process-wide C++
+termination handler. `BridgeContext` uses `RTLD_NODELETE` for this reason.
+
 ## 1. Prepare the source and toolchain
 
-- Use a Linux host with GNU Make, GNU patch, Bash, a C11 compiler, an MPI
+- Use a Linux host with GNU Make, Bash, a C11 compiler, an MPI
   C++ compiler and OpenMP. The C API is in [bridge_fermion_c.h](include/bridge_fermion_c.h).
   Its implementation uses the Bridge++ C++ classes.
-- Supply the [Bridge++](https://bridge.kek.jp/Lattice-code/) **2.1.3** source
-  directory. Check for `VERSION`, `Makefile`, `Makefile_target.inc` and
-  `src/Makefile`. If needed, run `./makeconfig.sh` in that directory first.
-  The build needs sources to patch and compile a private copy.
+- For a source build supply the [Bridge++](https://bridge.kek.jp/Lattice-code/)
+  tree with `VERSION`, `Makefile_target.inc`, `src/` and either `Makefile`
+  or `Makefile.in` with `makeconfig.sh`. The build configures and compiles
+  unmodified sources in `$BUILD_ROOT/$BACKEND/upstream`.
 - Use Gaugefields.jl **1.1.18** and LatticeDiracOperators.jl **1.1.10**
   or compatible versions. The standalone Gaugefields 1.1.17 wrapper has
   an incompatible ABI.
@@ -52,13 +108,15 @@ With this variable set, compiling, linking and running the C examples
 requires no Julia executable. Use paths without whitespace for the wrapper
 sources and output directory.
 
-## 3. Compile and test
+## 3. Compile from source and test
 
 ```sh
-export BRIDGE_SOURCE=/absolute/path/to/BridgePP-2.1.3
+unset BRIDGE_BUILD
+export BRIDGE_SOURCE=/absolute/path/to/BridgePP
 export BUILD_ROOT="$HOME/bridgepp-build/ldo"
 export BACKEND=cpu JOBS=8 OMP_NUM_THREADS=1
-make
+make bridge   # Create $BUILD_ROOT/$BACKEND/upstream/build/libbridge.a.
+make          # Link the wrapper and build the C examples.
 out="$BUILD_ROOT/$BACKEND"
 lib="$out/libbridge_ldo.so"
 "$out/example"
@@ -129,7 +187,7 @@ nm -D --defined-only "$lib" | grep -E 'bridge_(abi_version|fermion_abi_version|g
 
 The public header includes the Gaugefields C header. A C client links only
 `-lbridge_ldo`. The required versions are gauge ABI 2 and fermion ABI 1.
-For undefined symbols, check the generated `$out/bridge-ldo.mk` and the MPI
+For undefined symbols, check `make.inc` in the Bridge++ build directory and the MPI
 compiler selection. Resolve any missing libraries reported by `ldd`.
 
 ## 5. Run from Julia
@@ -184,7 +242,7 @@ close(ctx)
 result.converged || error("Inversion failed")
 ```
 
-## Layout, lifetime and patches
+## Layout, lifetime and solver behavior
 
 - The caller supplies local interiors. Standard Field_G uses 72 doubles
   per site and Field_F uses 24 in Chiral components with color varying
@@ -200,11 +258,16 @@ result.converged || error("Inversion failed")
   ranks in MPI_COMM_WORLD. Close every handle before shutting down the
   context. The process that started MPI retains finalization responsibility.
   Start a fresh process to switch libraries.
-- The build applies the Gaugefields MPI patch and this package's
-  [solver patch](solvers-2.1.3.patch) under `$out/bridge-ldo`. The latter
-  handles iteration exhaustion and exact intermediate solutions. It also
-  restores the gamma-five signs of the lower two Chiral components in
-  the OpenACC Clover H kernel used by CGNR. The original Bridge++ sources
-  remain unchanged. See the [upstream license](BridgePP-LICENSE.txt).
+- The standard CPU solvers in Bridge++ 2.1.3 can terminate the process
+  on iteration exhaustion. The [CPU iteration routines](src/cpu_krylov.hpp)
+  use Bridge++ fields, reductions and Wilson or Clover operators. They
+  return control to Julia or C on nonconvergence. Counts and timing can
+  differ from the standalone Bridge++ solvers.
+- QXS and OpenACC use Bridge++ ASolver classes. The OpenACC Clover adapter
+  forms the adjoint from D and gamma-five to preserve Chiral spin signs.
+  It uses the same composition for the normal operator in CGNR.
+- Each solve checks the full relative residual after reconstruction.
+  On failure inspect the returned residual before using the output.
+  See the [upstream license](BridgePP-LICENSE.txt).
 - See the [Julia interface](../../src/WilsonFermion/README.md) for convergence
   criteria and [the C tests](tests/test_wilson.c) for the calling sequence.

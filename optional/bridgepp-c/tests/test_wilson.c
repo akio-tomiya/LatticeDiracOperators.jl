@@ -235,6 +235,9 @@ int main(int argc, char **argv) {
         OK(bridge_solver_set_gauge_field_g(solver, raw, gauge_bytes));
         OK(bridge_apply(solver, y, x));
         CHECK(max_error(y, x, n) < 1e-13);
+        // An exact first step must not produce a 0/0 breakdown.
+        OK(bridge_solve(solver, y, x, &res, &count));
+        CHECK(res <= 1e-12 && max_error(y, x, n) < 1e-12);
         OK(bridge_solver_set_gauge_field_g(solver, restored, gauge_bytes));
         OK(bridge_gauge_write(g, restored, gauge_bytes));
         OK(bridge_solver_set_gauge_native(packed, g));

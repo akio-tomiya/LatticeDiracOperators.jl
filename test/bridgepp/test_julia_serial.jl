@@ -1,4 +1,6 @@
 # Exercise process shutdown when the wrapper itself initializes MPI.
+import JACC
+JACC.@init_backend
 using Gaugefields, LatticeDiracOperators, Test
 
 @testset "Standalone C wrapper lifetime" begin

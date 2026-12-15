@@ -118,8 +118,12 @@ substitute_fermion!(solution, solution_bridge)
 
 `solve!` writes the solution of D x = b into `solution_bridge`. The returned
 `result` reports convergence, the relative Wilson residual and `nconv`,
-whose meaning depends on the solver. If the solver fails to converge,
-`solution_bridge` holds the last iterate. The copy into `solution` uses only
+whose meaning depends on the solver. On the standard CPU backend,
+LatticeDiracOperators controls the iteration using Bridge++ field operations.
+The count records CG steps or Krylov operator applications, excluding
+restart residuals and final checks. `maxiter` limits outer cycles for
+GMRES(m) and BiCGStab(L). QXS and OpenACC use Bridge++ solver counts.
+Check `result.converged` before using the output. The copy into `solution` uses only
 Julia-owned storage, so it can run after closing the context.
 
 Close handles in reverse order of creation. If an exception interrupts

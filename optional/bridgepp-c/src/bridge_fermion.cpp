@@ -54,7 +54,37 @@ struct Wilson : AFopr_Wilson<NativeField> {
     }
 };
 using LinearSolver = ASolver<NativeField>;
-using Clover = AFopr_Clover<NativeField>;
+#ifdef USE_ALT_ACCEL
+// Use only public D and gamma5 operations. In Bridge++ 2.1.3 the fused
+// OpenACC Chiral Clover H kernel is missing the lower-component signs.
+template<class F>
+class PackedClover : public AFopr_Clover<F> {
+    using Base = AFopr_Clover<F>;
+    F tmp;
+public:
+    explicit PackedClover(const Parameters& p) : Base(p) {
+        tmp.reset(this->field_nin(), this->field_nvol(), this->field_nex());
+    }
+    using Base::mult;
+    using Base::mult_dag;
+    void mult(F& out, const F& in) override {
+        if (this->get_mode() != "DdagD") return Base::mult(out, in);
+        this->D(tmp, in);
+        this->mult_gm5(out, tmp);
+        this->D(tmp, out);
+        this->mult_gm5(out, tmp);
+    }
+    void mult_dag(F& out, const F& in) override {
+        if (this->get_mode() != "D") return Base::mult_dag(out, in);
+        this->mult_gm5(out, in);
+        this->D(tmp, out);
+        this->mult_gm5(out, tmp);
+    }
+};
+#else
+template<class F> using PackedClover = AFopr_Clover<F>;
+#endif
+using Clover = PackedClover<NativeField>;
 using WilsonEO = AFopr_Wilson_eo<NativeField>;
 using CloverEO = AFopr_Clover_eo<NativeField>;
 using EvenOddOperator = AFopr<NativeField>;
@@ -67,9 +97,9 @@ using Clover = Fopr_Clover;
 using WilsonEO = Fopr_Wilson_eo;
 using CloverEO = Fopr_Clover_eo;
 using EvenOddOperator = Fopr_eo;
-#include "Solver/solver.h"
+#include "cpu_krylov.hpp"
 using Wilson = Fopr_Wilson;
-using LinearSolver = Solver;
+using LinearSolver = CpuKrylov;
 #endif
 
 using namespace bridge_internal;
@@ -179,12 +209,24 @@ bool uses_basis(int method) {
 }
 
 #ifdef BRIDGE_PACKED_FIELDS
+// Upstream CG can leave its count unset on iteration exhaustion.
+template<class F>
+struct CountedCGNR : ASolver_CGNR<F> {
+    using ASolver_CGNR<F>::ASolver_CGNR;
+    void solve(F& x, const F& b, int& n, typename F::real_t& diff) override {
+#pragma omp master
+        { this->m_nconv = this->m_Niter; }
+#pragma omp barrier
+        ASolver_CGNR<F>::solve(x, b, n, diff);
+    }
+};
+
 template<class F>
 ASolver<F> *packed_solver(AFopr<F> *op, int method, int iterations, double tol) {
     using Real = typename F::real_t;
     const Real stop = Real(tol * tol);
     if (method == BRIDGE_CGNR) {
-        auto *cg = new ASolver_CGNR<F>(op);
+        auto *cg = new CountedCGNR<F>(op);
         cg->ASolver_CG<F>::set_parameters(iterations, stop);
         return cg;
     }
@@ -197,11 +239,6 @@ ASolver<F> *packed_solver(AFopr<F> *op, int method, int iterations, double tol) 
     complex_solver->set_parameters(iterations, stop);
     return complex_solver;
 }
-#else
-const char *const methods[] = {
-    "BiCGStab_Cmplx", "CGNR", "CGNE", "GMRES_m_Cmplx", "BiCGStab_L_Cmplx",
-    "BiCGStab_DS_L_Cmplx", "BiCGStab_IDS_L_Cmplx"
-};
 #endif
 } // namespace
 
@@ -231,7 +268,7 @@ int bridge_fermion_supported(int fermion, int method, int precond, int inner) {
            (method == BRIDGE_BICGSTAB || method == BRIDGE_BICGSTAB_REAL || method == BRIDGE_CGNR);
 #else
     return precond == BRIDGE_NONE && inner == 0 && method >= 0 &&
-           size_t(method) < sizeof(methods) / sizeof(methods[0]);
+           method <= BRIDGE_BICGSTAB_IDS_L;
 #endif
 }
 
@@ -305,6 +342,7 @@ struct EvenOdd {
 
 struct BridgeSolver {
     double tolerance;
+    int limit;
     Field_G gauge;
     Field_F b, x;
     std::unique_ptr<AFopr<NativeField>> op;
@@ -321,7 +359,7 @@ struct BridgeSolver {
 
     BridgeSolver(double kappa, const int *bc, int iterations, double tol,
                  const BridgeSolverOptions& opts, int fermion, double csw)
-        : tolerance(tol), gauge(CommonParameters::Nvol(), 4) {
+        : tolerance(tol), limit(iterations), gauge(CommonParameters::Nvol(), 4) {
         auto params = wilson_parameters(kappa, bc);
         const bool clover = fermion == BRIDGE_WILSON_CLOVER;
         if (clover) {
@@ -333,17 +371,17 @@ struct BridgeSolver {
         op->set_mode("D");
         if (opts.preconditioner == BRIDGE_EVEN_ODD) eo.reset(new EvenOdd(clover, params));
         AFopr<NativeField> *system = eo ? eo->op.get() : op.get();
-        // Normal-equation residuals need not equal the original Wilson residual.
+        // Verify convergence against the original full system.
+        check.reset(new NativeField);
+        check->reset(24, b.nvol(), 1);
         if (eo || opts.method == BRIDGE_CGNR || opts.method == BRIDGE_CGNE) {
-            check.reset(new NativeField);
-            check->reset(24, b.nvol(), 1);
             tol = std::max(CommonParameters::epsilon_criterion(), 0.1 * tol);
         }
 #ifdef BRIDGE_PACKED_FIELDS
         packed_b.reset(24, b.nvol(), 1);
         packed_x.reset(24, x.nvol(), 1);
         if (opts.preconditioner == BRIDGE_MIXED_PRECISION) {
-            if (clover) inner_op.reset(new AFopr_Clover<SingleField>(params));
+            if (clover) inner_op.reset(new PackedClover<SingleField>(params));
             else inner_op.reset(new AFopr_Wilson<SingleField>(params));
             inner_op->set_mode("D");
             inner_solver.reset(packed_solver<SingleField>(inner_op.get(), opts.inner_method,
@@ -356,22 +394,7 @@ struct BridgeSolver {
             solver.reset(packed_solver<NativeField>(system, opts.method, iterations, tol));
         }
 #else
-        solver.reset(Solver::New(methods[opts.method], system));
-        if (!solver) throw std::runtime_error("Bridge++ solver registration failed");
-        if (uses_basis(opts.method)) {
-            Parameters p;
-            p.set_int("maximum_number_of_iteration", iterations);
-            p.set_int("maximum_number_of_restart", 1);
-            p.set_double("convergence_criterion_squared", tol * tol);
-            p.set_bool("use_initial_guess", false);
-            p.set_double("Omega_tolerance", 0.7);
-            p.set_int("number_of_orthonormal_vectors", opts.krylov_dim);
-            p.set_double("tolerance_for_DynamicSelection_of_L", 0.1);
-            p.set_string("verbose_level", "Crucial");
-            solver->set_parameters(p);
-        } else {
-            solver->set_parameters(iterations, 1, tol * tol);
-        }
+        solver.reset(new CpuKrylov(system, opts.method, opts.krylov_dim, iterations, tol));
 #endif
     }
 
@@ -447,12 +470,24 @@ struct BridgeSolver {
                 double diff = 0;
                 if (eo) eo->solve(*solver, dst, rhs, iterations, diff);
                 else solver->solve(dst, rhs, iterations, diff);
-                if (check) {
 #pragma omp barrier
+                op->mult(*check, dst);
+                axpy(*check, -1.0, rhs);
+                diff = std::sqrt(check->norm2() / norm_sq);
+#ifdef BRIDGE_PACKED_FIELDS
+                // Packed BiCGStab can form 0/0 on an exact first step.
+                // Check the one-dimensional solution before returning failure.
+                if (!std::isfinite(diff)) {
+                    op->mult(*check, rhs);
+                    const double denom = check->norm2();
+                    dst.set(0.0);
+                    if (denom > 0) axpy(dst, dotc(*check, rhs) / denom, rhs);
                     op->mult(*check, dst);
                     axpy(*check, -1.0, rhs);
                     diff = std::sqrt(check->norm2() / norm_sq);
                 }
+                if (iterations <= 0 && diff > tolerance) iterations = 2 * limit + 1;
+#endif
 #pragma omp master
                 {
                     *count = iterations;
