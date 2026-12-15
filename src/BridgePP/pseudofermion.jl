@@ -18,10 +18,11 @@ mutable struct BridgePseudofermionMDAction{P,G,S}
     max_residual::Float64
 
     function BridgePseudofermionMDAction(
-        pf::PseudofermionMDAction, gauge::BridgeNativeField{:gauge}, solver::BridgeSolver,
+        pf::PseudofermionMDAction, gauge::BridgeNativeGaugefield, solver::BridgeSolver,
     )
         bridge_handle(solver)
         _solver_field(solver, gauge)
+        solver.fermion === :Wilson || throw(ArgumentError("the MD action requires a Wilson solver"))
         action = pf.action
         action isa Dirac_operators.WilsonFermiAction{4} &&
             isnothing(pf.smearing) && !action.hascovnet && !action.hascloverterm ||
@@ -60,8 +61,8 @@ function md_action_workspace(a::BridgePseudofermionMDAction, U)
     phi = a.pf.pseudofermion
     b = to_bridge(phi)
     links = to_bridge(U)
-    BridgePP.checked_buffer(a.solver.context, b, :spinor)
-    BridgePP.checked_buffer(a.solver.context, links, :gauge)
+    BridgePP.checked_buffer(a.solver.context, b)
+    BridgePP.checked_buffer(a.solver.context, links)
     return (; links, b, y=similar(b), x=similar(b), X=similar(phi), Y=similar(phi),
             derivative=map(similar, U))
 end

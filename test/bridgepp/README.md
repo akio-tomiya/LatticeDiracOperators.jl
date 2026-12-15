@@ -1,23 +1,23 @@
 # Optional Bridge++ integration tests
 
 Use a Julia environment with LatticeDiracOperators, Gaugefields with
-Bridge++ support, JACC and MPI.jl. Build the C wrapper in
-`joinpath(pkgdir(Gaugefields), "optional", "bridgepp-c")` according to its
-README. Use the same MPI implementation for Julia and the wrapper.
+Bridge++ support, JACC and MPI.jl. Build the [combined C wrapper](../../optional/bridgepp-c/). Use the same MPI implementation for Julia and the wrapper.
 
 Run from this directory. Each command starts a fresh Julia process.
 
 ```sh
 export JULIA_PROJECT=/path/to/julia-environment
 export OMP_NUM_THREADS=1
-lib=/path/to/libbridge_c.so
+lib=/path/to/libbridge_ldo.so
 julia test_julia_serial.jl "$lib"
 julia test_julia_wilson.jl "$lib"
 julia test_julia.jl "$lib"
+julia test_clover.jl "$lib"
 julia test_operators.jl "$lib"
 julia test_hmc.jl "$lib"
 mpirun -n 2 julia test_julia_wilson.jl "$lib"
 mpirun -n 2 julia test_julia.jl "$lib"
+mpirun -n 2 julia test_clover.jl "$lib"
 mpirun -n 2 julia test_operators.jl "$lib"
 mpirun -n 2 julia test_hmc.jl "$lib"
 ```
@@ -37,3 +37,9 @@ closed handles and failed inversions. Use the [benchmarks](../../benchmark/bridg
 for longer trajectories. Only the standard spinor conversion tests in
 `../bridge_fermions.jl` run in the default suite. They require no shared
 library.
+
+The Clover test checks all advertised configurations against Julia operators,
+including full-field solutions reconstructed from even-odd solves.
+For a negative test, run `julia test_gauge_only.jl /path/to/libbridge_c.so`
+with the standalone Gaugefields ABI 2 library. It checks that gauge transfers
+still work after an attempted fermion call reports the missing extension.

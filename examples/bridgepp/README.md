@@ -9,15 +9,14 @@ julia --project=. examples/bridgepp/conversion.jl
 
 For the other examples, use an environment with MPI.jl, JACC, Gaugefields
 and LatticeDiracOperators. The [benchmark environment](../../benchmark/bridgepp/)
-is one option. Build the optional C wrapper following the README in
-`joinpath(pkgdir(Gaugefields), "optional", "bridgepp-c")`. Use the same
+is one option. Build the [combined C wrapper](../../optional/bridgepp-c/). Use the same
 MPI implementation for Julia and the wrapper. Start a fresh Julia process
 for each example and supply the library path explicitly.
 
 ```sh
 export JULIA_PROJECT="$PWD/benchmark/bridgepp"
 export OMP_NUM_THREADS=1
-lib=/absolute/path/to/libbridge_c.so
+lib=/absolute/path/to/libbridge_ldo.so
 julia examples/bridgepp/wilson_solver.jl "$lib"
 julia examples/bridgepp/wilson_operator.jl "$lib"
 julia examples/bridgepp/solver_reuse.jl "$lib"

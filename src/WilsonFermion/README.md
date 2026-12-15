@@ -53,13 +53,15 @@ the same MPI library as the wrapper. The library selects the standard CPU,
 QXS or OpenACC layout. Pass the wrapper file explicitly on every context
 creation, including when attaching with `initialize=false`. Relative paths
 are resolved against the working directory. The internal
-`Gaugefields.BridgePP` module handles loading and all C calls. Standard
+`Gaugefields.BridgePP` module loads the shared library and manages the
+runtime. LatticeDiracOperators owns the fermion and solver bindings.
+Build the [combined wrapper](../../optional/bridgepp-c/) once. Standard
 spinor storage and conversion work without a wrapper.
 
 ```julia
 B = to_bridge(U)
 dest = Initialize_pseudofermion_fields(B[1], "Wilson")
-lib = "/path/to/libbridge_c.so"  # replace with the desired wrapper file
+lib = "/path/to/libbridge_ldo.so"  # replace with the desired wrapper file
 ctx = BridgeContext(lib, B)
 native = to_bridge_native(b, ctx)
 copy_bridge!(dest, native)
@@ -79,13 +81,15 @@ open. Use distinct source and destination handles.
 
 ## Bridge++ Wilson solvers
 
-The current wrapper accepts `fermion=:Wilson` and solves D x = b. The
-selected method changes how the system is solved. For instance, `:CGNR`
+The wrapper accepts `fermion=:Wilson` or `fermion=:Clover` with `csw` and
+solves D x = b.
+The selected method changes how the system is solved. For instance, `:CGNR`
 forms the normal equations internally and reports the residual of D x = b.
-The existing Julia Wilson–clover, staggered and domain-wall operators use
-their own solver paths.
+Select `preconditioner=:EvenOdd` for Schur complement inversion with
+full-field reconstruction. Query `bridge_solvers(ctx; fermion=:Clover)`
+collectively to list supported combinations.
 
-Use a C wrapper exposing `bridge_solver_create_native_ex`. A native gauge
+Use a C wrapper exposing `bridge_solver_create_fermion`. A native gauge
 selects the context and backend. The solver owns its own copy of the links.
 Use `set_gauge!(s, g)` after updating `g`. Both spinors can use standard
 Bridge++ storage, or both can be native fields in the same context.
@@ -95,7 +99,7 @@ using Gaugefields, LatticeDiracOperators, LinearAlgebra
 rhs_bridge = to_bridge(source)
 solution_bridge = similar(rhs_bridge)
 clear_fermion!(solution_bridge)
-lib = "/path/to/libbridge_c.so"  # replace with the desired wrapper file
+lib = "/path/to/libbridge_ldo.so"  # replace with the desired wrapper file
 ctx = BridgeContext(lib, U)
 @show bridge_solvers(ctx)
 g = to_bridge_native(U, ctx)
@@ -154,9 +158,12 @@ responsibility for finalization.
 
 `BridgeDiracOperator(U, ctx; kappa, kwargs...)` copies the current links
 into a new `BridgeSolver` and reuses three standard spinor buffers.
-Use ordinary 4D Wilson spinors or `WilsonFermion_4D_Bridge` buffers.
+Alternatively use `BridgeDiracOperator(g; kappa, kwargs...)` with a native
+gauge. D accepts distinct native spinors for `mul!` and `solve_DinvX!`.
+For D, its adjoint and the normal operator, use ordinary 4D Wilson spinors
+or `WilsonFermion_4D_Bridge` buffers.
 For LatticeMatrices spinors the boundary phases must match the solver.
-A call can use the same source and destination because it first copies
+A call with Julia spinors can use the same source and destination because it first copies
 the source into private storage.
 
 ```julia

@@ -9,11 +9,10 @@ implementation that was used to build the wrapper. For a system MPI run
 julia --project=. -e 'using Pkg; Pkg.develop(path="../.."); Pkg.instantiate()'
 julia --project=. -e 'using MPIPreferences; MPIPreferences.use_system_binary()'
 export OMP_NUM_THREADS=1 JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-lib=/absolute/path/to/libbridge_c.so
+lib=/absolute/path/to/libbridge_ldo.so
 ```
 
-For wrapper build instructions, see the README under
-`joinpath(pkgdir(Gaugefields), "optional", "bridgepp-c")`. Keep MPI ranks,
+Follow the [combined wrapper build instructions](../../optional/bridgepp-c/). Keep MPI ranks,
 CPU affinity and thread counts fixed across runs. Choose a time extent
 divisible by the rank count. Start a new process for each library.
 

@@ -107,8 +107,11 @@ end
         to_bridge_native(U, ctx) do g
             @test_throws ArgumentError close(ctx)
             @test bridge_buffer(to_bridge(g)) == bridge_buffer(gauge)
-            @test_throws ArgumentError copy_bridge!(g, source)
+            @test !applicable(copy_bridge!, g, source)
+            @test g isa BridgeNativeGaugefield
             to_bridge_native(x, ctx) do src
+                @test src isa BridgeNativeFermion{:Wilson}
+                @test_throws ArgumentError deepcopy(src)
                 @test bridge_buffer(to_bridge(src)) == bridge_buffer(source)
                 copy_bridge!(src, zero_field)
                 @test iszero(bridge_buffer(to_bridge(src)))

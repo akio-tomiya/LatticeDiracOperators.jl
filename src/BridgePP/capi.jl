@@ -1,0 +1,87 @@
+module BridgeFermionAPI
+import Gaugefields.BridgePP: symbol, check_status, require_api
+
+require_fermions(ctx) = require_api(ctx, :bridge_fermion_abi_version, 1,
+                                    "LatticeDiracOperators libbridge_ldo.so")
+
+function create_fermion(ctx, data)
+    require_fermions(ctx)
+    out = Ref{Ptr{Cvoid}}(C_NULL)
+    rc = ccall(symbol(ctx, :bridge_fermion_create), Cint,
+        (Ref{Ptr{Cvoid}}, Ptr{ComplexF64}, Csize_t), out, data, sizeof(data))
+    check_status(rc, :bridge_fermion_create)
+    ctx.handles += 1
+    return out[]
+end
+
+function destroy_fermion(ctx, handle)
+    rc = ccall(symbol(ctx, :bridge_fermion_destroy), Cint, (Ptr{Cvoid},), handle)
+    check_status(rc, :bridge_fermion_destroy)
+    ctx.handles -= 1
+end
+
+fermion_id(name) = name === :Wilson ? 0 : name in (:Clover, :WilsonClover) ? 1 : -1
+preconditioner_id(p) = p === :none ? 0 : p === :MixedPrecision ? 1 : p === :EvenOdd ? 2 : -1
+
+# Match BridgeMethod and BridgeSolverOptions in bridge_fermion_c.h.
+const solver_methods = (:BiCGStab, :CGNR, :CGNE, :GMRES, :BiCGStab_L,
+                        :BiCGStab_DS_L, :BiCGStab_IDS_L, :BiCGStab_real, :FBiCGStab)
+method_id(name) = Cint(something(findfirst(isequal(name), solver_methods), 0) - 1)
+count_arg(n) = n isa Integer && 0 <= n <= typemax(Cint) ? Cint(n) : Cint(-1)
+
+struct SolverOptions
+    method::Cint
+    preconditioner::Cint
+    inner_method::Cint
+    inner_max_iterations::Cint
+    inner_tolerance::Cdouble
+    krylov_dim::Cint
+end
+
+function solver_supported(ctx, fermion, method, preconditioner, inner)
+    rc = ccall(symbol(ctx, :bridge_fermion_supported), Cint, (Cint, Cint, Cint, Cint),
+               fermion_id(fermion), method_id(method), preconditioner_id(preconditioner), isnothing(inner) ? 0 : method_id(inner))
+    return !iszero(rc)
+end
+
+function create_solver(ctx, gauge, fermion, csw, kappa, bc, maxiter, tolerance, opts::SolverOptions)
+    require_fermions(ctx)
+    out = Ref{Ptr{Cvoid}}(C_NULL)
+    rc = ccall(symbol(ctx, :bridge_solver_create_fermion), Cint,
+        (Ref{Ptr{Cvoid}}, Ptr{Cvoid}, Cint, Cdouble, Cdouble, Ptr{Cint}, Cint, Cdouble, Ref{SolverOptions}),
+        out, gauge, fermion_id(fermion), csw, kappa, bc, count_arg(maxiter), tolerance, opts)
+    rc == 1 && throw(ArgumentError("invalid or inconsistent fermion solver settings or gauge on at least one rank. Check bridge_solvers(ctx)"))
+    check_status(rc, :bridge_solver_create_fermion)
+    ctx.handles += 1
+    return out[]
+end
+
+function destroy_solver(ctx, handle)
+    rc = ccall(symbol(ctx, :bridge_solver_destroy), Cint, (Ptr{Cvoid},), handle)
+    check_status(rc, :bridge_solver_destroy)
+    ctx.handles -= 1
+end
+
+function set_solver_gauge!(ctx, solver, gauge)
+    rc = ccall(symbol(ctx, :bridge_solver_set_gauge_native), Cint,
+               (Ptr{Cvoid}, Ptr{Cvoid}), solver, gauge)
+    check_status(rc, :bridge_solver_set_gauge_native)
+end
+
+function apply_operator!(ctx, solver, dst, src)
+    name = dst isa Ptr ? :bridge_apply_native : :bridge_apply
+    rc = ccall(symbol(ctx, name), Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}), solver, dst, src)
+    check_status(rc, name)
+end
+
+function solve_system!(ctx, solver, dst, src)
+    name = dst isa Ptr ? :bridge_solve_native : :bridge_solve
+    residual, nconv = Ref{Cdouble}(), Ref{Cint}()
+    rc = ccall(symbol(ctx, name), Cint,
+        (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ref{Cdouble}, Ref{Cint}),
+        solver, dst, src, residual, nconv)
+    rc == 3 || check_status(rc, name)
+    return (; converged=iszero(rc), residual=residual[], nconv=Int(nconv[]))
+end
+
+end

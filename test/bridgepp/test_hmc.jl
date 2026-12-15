@@ -18,6 +18,9 @@ function check_wilson_md(lib)
     action = BridgePseudofermionMDAction(pf, links, solver)
     refresh_pseudofermion!(action, U, noise; seed=UInt64(23))
 
+    BridgeSolver(links; kappa, fermion=:Clover, csw=1.2) do wrong
+        @test_throws ArgumentError BridgePseudofermionMDAction(pf, links, wrong)
+    end
     BridgeSolver(links; kappa=0.09) do wrong
         @test_throws ArgumentError BridgePseudofermionMDAction(pf, links, wrong)
     end

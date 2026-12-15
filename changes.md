@@ -2,8 +2,11 @@
 
 ## v1.1.10
 
-- Require Gaugefields.jl v1.1.17 or later in the v1 series. Gaugefields owns
-  the shared library interface and the optional C wrapper for Bridge++ 2.1.3.
+- Require Gaugefields.jl v1.1.18 or later in the v1 series. Build the
+  [combined Bridge++ 2.1.3 wrapper](optional/bridgepp-c/) in this package.
+  It links the Gaugefields runtime and gauge code with the fermion and
+  solver code in one `libbridge_ldo.so`. Pass its path to `BridgeContext`.
+  The standalone Gaugefields library supports gauge operations only.
   Installation and the default tests do not build or load Bridge++.
 - Add `WilsonFermion_4D_Bridge` for halo-free standard `Field_F` storage.
   The Julia index order is `(color, x, y, z, t, spin)`. The contiguous
@@ -12,8 +15,17 @@
   spinors. Transfers preserve spin components, convert precision, account
   for MPI rank ordering and refresh destination halos.
 - Add `BridgeSolver`, `bridge_solvers`, `solve!`, `mul!` and `set_gauge!`
-  for the Wilson operator. Reuse a solver across right-hand sides and link
-  updates. Query supported methods for the loaded CPU, QXS or OpenACC build.
+  for Wilson and Wilson-Clover. Use `fermion=:Clover, csw=1.2` to specify
+  a Clover coefficient. Select `preconditioner=:EvenOdd` to reconstruct a
+  full solution and check the original residual after a half-volume solve.
+  Reuse a solver across right-hand sides and link updates. Query supported
+  methods with `bridge_solvers(ctx; fermion=:Clover)`.
+- Patch the staged Bridge++ 2.1.3 OpenACC Clover kernel to apply the
+  Chiral gamma-five signs for H. This affects CGNR and mixed-precision
+  FBiCGStab with an inner CGNR solve.
+- Keep native four-spinors in `BridgeNativeFermion{:Wilson}`. Both operators
+  use this layout. The [C API](optional/bridgepp-c/include/bridge_fermion_c.h)
+  has separate opaque handles for gauge fields and spinors.
 - Add `BridgeDiracOperator(U, ctx; kappa, ...)` to apply and invert D,
   D† and D†D with the existing `mul!` and `solve_DinvX!` interfaces.
   A vector of sources reuses the same solver and work buffers.
@@ -43,7 +55,7 @@ selects this spinor layout in `Initialize_pseudofermion_fields`.
 
 ### Native fields and Wilson solvers
 
-Build the [optional wrapper in Gaugefields.jl](https://github.com/akio-tomiya/Gaugefields.jl/tree/master/optional/bridgepp-c)
+Build the [combined wrapper](optional/bridgepp-c/)
 and supply its path explicitly. The [Wilson solve](examples/bridgepp/wilson_solver.jl)
 constructs a right-hand side with the Julia operator and checks the relative
 residual and solution error after a Bridge++ inversion.

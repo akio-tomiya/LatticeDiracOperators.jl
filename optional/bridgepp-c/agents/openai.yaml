@@ -1,0 +1,4 @@
+interface:
+  display_name: "Bridge++ Fermion C Wrapper"
+  short_description: "Build the LatticeDiracOperators.jl Bridge++ library"
+  default_prompt: "Use $bridgepp-fermion-c to build and verify the combined gauge and fermion library for my Julia environment."

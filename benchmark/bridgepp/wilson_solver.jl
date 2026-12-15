@@ -1,4 +1,4 @@
-# Usage: julia --project=... wilson_solver.jl /absolute/path/libbridge_c.so 12
+# Usage: julia --project=... wilson_solver.jl /absolute/path/libbridge_ldo.so 12
 # Use a fresh Julia process per lattice size and library.
 import JACC
 JACC.@init_backend

@@ -1,0 +1,610 @@
+#include "bridge_fermion_c.h"
+#include "bridge_internal.hpp"
+#include "Field/field_F.h"
+#undef Nc
+
+#ifdef USE_ALT_QXS
+#include "lib_alt_QXS/Fopr/afopr_Wilson.h"
+#include "lib_alt_QXS/Field/aindex_eo.h"
+#include "lib_alt_QXS/Field/aindex_eo-inc.h"
+#include "lib_alt_QXS/Fopr/afopr_Wilson_eo.h"
+#include "lib_alt_QXS/Fopr/afopr_Clover.h"
+#include "lib_alt_QXS/Fopr/afopr_Clover_eo.h"
+// The gauge boundary helpers use the selected double-precision SIMD headers.
+#define VLEN VLEND
+#define VLENX VLENXD
+#define VLENY VLENYD
+using real_t = double;
+#include "lib_alt_QXS/inline/vsimd_double-inc.h"
+#include "lib_alt_QXS/inline/vsimd_common_double-inc.h"
+#include "lib_alt_QXS/Field/afield_Gauge-inc.h"
+#undef VLEN
+#undef VLENX
+#undef VLENY
+#elif defined(USE_ALT_ACCEL)
+#include "lib_alt_Accel/Fopr/afopr_Wilson.h"
+#include "lib_alt_Accel/Field/aindex_eo.h"
+#include "lib_alt_Accel/Field/aindex_eo-inc.h"
+#include "lib_alt_Accel/Fopr/afopr_Wilson_eo.h"
+#include "lib_alt_Accel/Fopr/afopr_Clover.h"
+#include "lib_alt_Accel/Fopr/afopr_Clover_eo.h"
+#endif
+
+#ifdef BRIDGE_PACKED_FIELDS
+#include "lib_alt/Solver/asolver_BiCGStab_Cmplx.h"
+#include "lib_alt/Solver/asolver_CGNR.h"
+#include "lib_alt/Solver/asolver_FBiCGStab.h"
+#include "lib_alt/Solver/aprecond_Mixedprec.h"
+using SingleField = AField<float, NativeField::IMPL>;
+using Mixed = APrecond_Mixedprec<NativeField, SingleField>;
+struct Wilson : AFopr_Wilson<NativeField> {
+    using AFopr_Wilson<NativeField>::AFopr_Wilson;
+    void set_native(Field_G& host, const NativeField& packed) {
+        m_conf = &host;
+#ifdef USE_ALT_QXS
+#pragma omp parallel
+        {
+            // Match set_config_impl without changing the caller's links.
+            m_U.copy(packed);
+            QXS_Gauge::set_boundary(m_U, m_boundary);
+        }
+#else
+        m_U.copy(packed);
+#endif
+    }
+};
+using LinearSolver = ASolver<NativeField>;
+using Clover = AFopr_Clover<NativeField>;
+using WilsonEO = AFopr_Wilson_eo<NativeField>;
+using CloverEO = AFopr_Clover_eo<NativeField>;
+using EvenOddOperator = AFopr<NativeField>;
+#else
+#include "Fopr/fopr_Wilson.h"
+#include "Fopr/fopr_Wilson_eo.h"
+#include "Fopr/fopr_Clover.h"
+#include "Fopr/fopr_Clover_eo.h"
+using Clover = Fopr_Clover;
+using WilsonEO = Fopr_Wilson_eo;
+using CloverEO = Fopr_Clover_eo;
+using EvenOddOperator = Fopr_eo;
+#include "Solver/solver.h"
+using Wilson = Fopr_Wilson;
+using LinearSolver = Solver;
+#endif
+
+using namespace bridge_internal;
+
+int bridge_fermion_abi_version(void) { return BRIDGE_FERMION_ABI_VERSION; }
+
+static bool valid_fermion_size(size_t bytes) {
+    return bytes == 24 * sizeof(double) * CommonParameters::Nvol();
+}
+
+struct BridgeFermion {
+    Field host;
+#ifdef BRIDGE_PACKED_FIELDS
+    NativeField packed;
+    NativeIndex index;
+    NativeField& native() { return packed; }
+    const NativeField& native() const { return packed; }
+#else
+    NativeField& native() { return host; }
+    const NativeField& native() const { return host; }
+#endif
+
+    BridgeFermion() : host(24, CommonParameters::Nvol(), 1) {
+#ifdef BRIDGE_PACKED_FIELDS
+        packed.reset(host.nin(), host.nvol(), host.nex());
+#endif
+    }
+
+    void write(const double *data) {
+        std::copy_n(data, host.ntot(), host.ptr(0));
+#ifdef BRIDGE_PACKED_FIELDS
+        convert_spinor(index, packed, host);
+#endif
+    }
+
+    void read(double *data) {
+#ifdef BRIDGE_PACKED_FIELDS
+        reverse_spinor(index, host, packed);
+#endif
+        std::copy_n(host.ptr(0), host.ntot(), data);
+    }
+};
+
+int bridge_fermion_create(BridgeFermion **out, const double *data, size_t bytes) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(out && data && valid_fermion_size(bytes))) return BRIDGE_INVALID_ARGUMENT;
+    std::unique_ptr<BridgeFermion> field(new BridgeFermion());
+    field->write(data);
+    *out = field.release();
+    retain_handle();
+    return BRIDGE_OK;
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+int bridge_fermion_write(BridgeFermion *f, const double *data, size_t bytes) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(f && data && valid_fermion_size(bytes))) return BRIDGE_INVALID_ARGUMENT;
+    f->write(data);
+    return BRIDGE_OK;
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+int bridge_fermion_read(BridgeFermion *f, double *data, size_t bytes) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(f && data && valid_fermion_size(bytes))) return BRIDGE_INVALID_ARGUMENT;
+    f->read(data);
+    return BRIDGE_OK;
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+int bridge_fermion_destroy(BridgeFermion *f) {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!f) return BRIDGE_INVALID_ARGUMENT;
+    delete f;
+    release_handle();
+    return BRIDGE_OK;
+}
+
+namespace {
+struct GaugeInput {
+    const double *const *columns;
+    const double *field_g;
+    size_t bytes;
+    const BridgeGauge *native;
+
+    bool valid() const {
+        if (native) return true;
+        if (columns) return columns[0] && columns[1] && columns[2] && columns[3];
+        return field_g && valid_gauge_size(bytes);
+    }
+};
+
+Parameters wilson_parameters(double kappa, const int *bc) {
+    Parameters p;
+    p.set_double("hopping_parameter", kappa);
+#ifdef USE_ALT_ACCEL
+    p.set_int("require_communication", 0);
+#endif
+    p.set_int_vector("boundary_condition", std::vector<int>(bc, bc + 4));
+#ifdef USE_ALT_QXS
+    p.set_string("gamma_matrix_type", "Dirac");
+#else
+    p.set_string("gamma_matrix_type", "Chiral");
+#endif
+    p.set_string("verbose_level", "Crucial");
+    return p;
+}
+bool uses_basis(int method) {
+    return method >= BRIDGE_GMRES && method <= BRIDGE_BICGSTAB_IDS_L;
+}
+
+#ifdef BRIDGE_PACKED_FIELDS
+template<class F>
+ASolver<F> *packed_solver(AFopr<F> *op, int method, int iterations, double tol) {
+    using Real = typename F::real_t;
+    const Real stop = Real(tol * tol);
+    if (method == BRIDGE_CGNR) {
+        auto *cg = new ASolver_CGNR<F>(op);
+        cg->ASolver_CG<F>::set_parameters(iterations, stop);
+        return cg;
+    }
+    if (method == BRIDGE_BICGSTAB_REAL) {
+        auto *real = new ASolver_BiCGStab<F>(op);
+        real->set_parameters(iterations, stop);
+        return real;
+    }
+    auto *complex_solver = new ASolver_BiCGStab_Cmplx<F>(op);
+    complex_solver->set_parameters(iterations, stop);
+    return complex_solver;
+}
+#else
+const char *const methods[] = {
+    "BiCGStab_Cmplx", "CGNR", "CGNE", "GMRES_m_Cmplx", "BiCGStab_L_Cmplx",
+    "BiCGStab_DS_L_Cmplx", "BiCGStab_IDS_L_Cmplx"
+};
+#endif
+} // namespace
+
+int bridge_fermion_supported(int fermion, int method, int precond, int inner) {
+    if (fermion != BRIDGE_WILSON && fermion != BRIDGE_WILSON_CLOVER) return 0;
+    if (!active()) return 0;
+    if (precond == BRIDGE_EVEN_ODD) {
+        // Periodic neighbours must have opposite parity. Bridge++ halves local x.
+        for (int d = 0; d < 4; ++d)
+            if (CommonParameters::Lsize(d) % 2) return 0;
+#ifdef USE_ALT_QXS
+        if (CommonParameters::Nsize(0) % (2 * VLENXD)) return 0;
+#else
+        if (CommonParameters::Nsize(0) % 2) return 0;
+#endif
+        precond = BRIDGE_NONE;
+    }
+#ifdef BRIDGE_PACKED_FIELDS
+    if (method == BRIDGE_FBICGSTAB && precond == BRIDGE_MIXED_PRECISION) {
+#ifdef USE_ALT_QXS
+        if (CommonParameters::Nsize(0) % VLENXS || CommonParameters::Nsize(1) % VLENYS)
+            return 0;
+#endif
+        return inner == BRIDGE_BICGSTAB || inner == BRIDGE_CGNR;
+    }
+    return precond == BRIDGE_NONE && inner == 0 &&
+           (method == BRIDGE_BICGSTAB || method == BRIDGE_BICGSTAB_REAL || method == BRIDGE_CGNR);
+#else
+    return precond == BRIDGE_NONE && inner == 0 && method >= 0 &&
+           size_t(method) < sizeof(methods) / sizeof(methods[0]);
+#endif
+}
+
+int bridge_solver_supported(int method, int precond, int inner) {
+    return bridge_fermion_supported(BRIDGE_WILSON, method, precond, inner);
+}
+
+// Reuse half-volume fields for the Schur complement and reconstruction.
+struct EvenOdd {
+    std::unique_ptr<EvenOddOperator> op;
+    NativeField be, bo, xe;
+#ifdef BRIDGE_PACKED_FIELDS
+    AIndex_eo<double, NativeField::IMPL> index;
+    NativeField xo, work;
+#endif
+
+    EvenOdd(bool clover, const Parameters& params) {
+        if (clover) op.reset(new CloverEO(params));
+        else op.reset(new WilsonEO(params));
+        op->set_mode("D");
+        const int n = CommonParameters::Nvol() / 2;
+        be.reset(24, n, 1);
+        bo.reset(24, n, 1);
+        xe.reset(24, n, 1);
+#ifdef BRIDGE_PACKED_FIELDS
+        xo.reset(24, n, 1);
+        work.reset(24, n, 1);
+#endif
+    }
+
+    void solve(LinearSolver& solver, NativeField& dst, const NativeField& rhs,
+               int& iterations, double& diff) {
+#ifdef BRIDGE_PACKED_FIELDS
+        // A^-1 (b_e - D_eo B^-1 b_o), with A = D_ee and B = D_oo.
+        index.split(be, bo, rhs);
+#pragma omp barrier
+        op->mult(work, bo, "Doo_inv");
+#pragma omp barrier
+        op->mult(xo, work, "Deo");
+#pragma omp barrier
+        axpy(be, -1.0, xo);
+#pragma omp barrier
+        op->mult(work, be, "Dee_inv");
+        const NativeField& source = work;
+#else
+        op->preProp(be, bo, rhs);
+        const NativeField& source = be;
+#endif
+#pragma omp barrier
+        if (source.norm2() == 0) {
+            xe.set(0.0);
+            iterations = 0;
+        } else {
+            solver.solve(xe, source, iterations, diff);
+        }
+#pragma omp barrier
+#ifdef BRIDGE_PACKED_FIELDS
+        op->normalize_fprop(xe);
+        op->mult(work, xe, "Doe");
+#pragma omp barrier
+        aypx(-1.0, work, bo);
+#pragma omp barrier
+        op->mult(xo, work, "Doo_inv");
+#pragma omp barrier
+        index.merge(dst, xe, xo);
+#else
+        op->postProp(dst, xe, bo);
+#endif
+    }
+};
+
+struct BridgeSolver {
+    double tolerance;
+    Field_G gauge;
+    Field_F b, x;
+    std::unique_ptr<AFopr<NativeField>> op;
+    std::unique_ptr<EvenOdd> eo;
+#ifdef BRIDGE_PACKED_FIELDS
+    NativeIndex index;
+    NativeField packed_b, packed_x;
+    std::unique_ptr<AFopr<SingleField>> inner_op;
+    std::unique_ptr<ASolver<SingleField>> inner_solver;
+    std::unique_ptr<Mixed> preconditioner;
+#endif
+    std::unique_ptr<LinearSolver> solver;
+    std::unique_ptr<NativeField> check;
+
+    BridgeSolver(double kappa, const int *bc, int iterations, double tol,
+                 const BridgeSolverOptions& opts, int fermion, double csw)
+        : tolerance(tol), gauge(CommonParameters::Nvol(), 4) {
+        auto params = wilson_parameters(kappa, bc);
+        const bool clover = fermion == BRIDGE_WILSON_CLOVER;
+        if (clover) {
+            params.set_double("clover_coefficient", csw);
+            op.reset(new Clover(params));
+        } else {
+            op.reset(new Wilson(params));
+        }
+        op->set_mode("D");
+        if (opts.preconditioner == BRIDGE_EVEN_ODD) eo.reset(new EvenOdd(clover, params));
+        AFopr<NativeField> *system = eo ? eo->op.get() : op.get();
+        // Normal-equation residuals need not equal the original Wilson residual.
+        if (eo || opts.method == BRIDGE_CGNR || opts.method == BRIDGE_CGNE) {
+            check.reset(new NativeField);
+            check->reset(24, b.nvol(), 1);
+            tol = std::max(CommonParameters::epsilon_criterion(), 0.1 * tol);
+        }
+#ifdef BRIDGE_PACKED_FIELDS
+        packed_b.reset(24, b.nvol(), 1);
+        packed_x.reset(24, x.nvol(), 1);
+        if (opts.preconditioner == BRIDGE_MIXED_PRECISION) {
+            if (clover) inner_op.reset(new AFopr_Clover<SingleField>(params));
+            else inner_op.reset(new AFopr_Wilson<SingleField>(params));
+            inner_op->set_mode("D");
+            inner_solver.reset(packed_solver<SingleField>(inner_op.get(), opts.inner_method,
+                                 opts.inner_max_iterations, opts.inner_tolerance));
+            preconditioner.reset(new Mixed(inner_solver.get()));
+            auto *outer = new ASolver_FBiCGStab<NativeField>(system, preconditioner.get());
+            solver.reset(outer);
+            outer->set_parameters(iterations, tol * tol, LinearSolver::ZERO);
+        } else {
+            solver.reset(packed_solver<NativeField>(system, opts.method, iterations, tol));
+        }
+#else
+        solver.reset(Solver::New(methods[opts.method], system));
+        if (!solver) throw std::runtime_error("Bridge++ solver registration failed");
+        if (uses_basis(opts.method)) {
+            Parameters p;
+            p.set_int("maximum_number_of_iteration", iterations);
+            p.set_int("maximum_number_of_restart", 1);
+            p.set_double("convergence_criterion_squared", tol * tol);
+            p.set_bool("use_initial_guess", false);
+            p.set_double("Omega_tolerance", 0.7);
+            p.set_int("number_of_orthonormal_vectors", opts.krylov_dim);
+            p.set_double("tolerance_for_DynamicSelection_of_L", 0.1);
+            p.set_string("verbose_level", "Crucial");
+            solver->set_parameters(p);
+        } else {
+            solver->set_parameters(iterations, 1, tol * tol);
+        }
+#endif
+    }
+
+    void copy_columns(const double *const u[4]) {
+        for (int mu = 0; mu < 4; ++mu)
+            for (int site = 0; site < gauge.nvol(); ++site)
+                for (int row = 0; row < 3; ++row)
+                    for (int col = 0; col < 3; ++col) {
+                        int i = 2 * (row + 3 * col + 9 * site);
+                        gauge.set_ri(3 * row + col, site, mu, u[mu][i], u[mu][i+1]);
+                    }
+    }
+
+    void set_gauge(GaugeInput input) {
+        if (input.native) {
+            std::copy_n(gauge_host(*input.native).ptr(0), gauge.ntot(), gauge.ptr(0));
+        } else if (input.field_g)
+            std::copy_n(input.field_g, gauge.ntot(), gauge.ptr(0));
+        else
+            copy_columns(input.columns);
+#ifdef BRIDGE_PACKED_FIELDS
+        if (inner_op) inner_op->set_config(&gauge);
+        // Clover builds its local field strength from the unmodified links.
+        Wilson *wilson = dynamic_cast<Wilson *>(op.get());
+        if (input.native && wilson) wilson->set_native(gauge, gauge_native(*input.native));
+        else
+#endif
+        op->set_config(&gauge);
+        if (eo) eo->op->set_config(&gauge);
+    }
+
+#ifdef USE_ALT_QXS
+    // The public spinors use Chiral components. QXS Wilson takes Dirac
+    // components with an additional gamma_4 (see AFopr_Wilson::convert).
+    // Their combined transform is its own inverse and permits in-place use.
+    void rotate_spin(NativeField& dst, const NativeField& src) const {
+        const double scale = 1.0 / std::sqrt(2.0);
+#pragma omp parallel for
+        for (int site = 0; site < src.nvol(); ++site)
+            for (int c = 0; c < 3; ++c)
+                for (int s = 0; s < 2; ++s)
+                    for (int ri = 0; ri < 2; ++ri) {
+                        int i = ri ? index.idx_SPi(c, s, site, 0) : index.idx_SPr(c, s, site, 0);
+                        int j = ri ? index.idx_SPi(c, s+2, site, 0) : index.idx_SPr(c, s+2, site, 0);
+                        double a = src.cmp(i), b = src.cmp(j);
+                        dst.set(i, (a - b) * scale);
+                        dst.set(j, -(a + b) * scale);
+                    }
+    }
+#endif
+
+    int run_native(NativeField& dst, const NativeField& src, double *residual, int *count) {
+        const double norm_sq = residual ? src.norm2() : 0;
+        if (residual && norm_sq == 0) {
+            dst.set(0.0);
+            *residual = 0;
+            *count = 0;
+            return BRIDGE_OK;
+        }
+#ifdef USE_ALT_QXS
+        rotate_spin(packed_b, src);
+        const NativeField& rhs = packed_b;
+#else
+        const NativeField& rhs = src;
+#endif
+#ifndef USE_ALT_ACCEL
+#pragma omp parallel
+#endif
+        {
+            if (residual) {
+                // Negative input count requests a return on iteration exhaustion.
+                int iterations = -1;
+                double diff = 0;
+                if (eo) eo->solve(*solver, dst, rhs, iterations, diff);
+                else solver->solve(dst, rhs, iterations, diff);
+                if (check) {
+#pragma omp barrier
+                    op->mult(*check, dst);
+                    axpy(*check, -1.0, rhs);
+                    diff = std::sqrt(check->norm2() / norm_sq);
+                }
+#pragma omp master
+                {
+                    *count = iterations;
+                    *residual = diff;
+                }
+            } else {
+                op->mult(dst, rhs);
+            }
+        }
+#ifdef USE_ALT_QXS
+        rotate_spin(dst, dst);
+#endif
+        if (residual && !(*residual <= tolerance)) return BRIDGE_NOT_CONVERGED;
+        return BRIDGE_OK;
+    }
+
+    int run(double *out, const double *source, double *residual, int *count) {
+        const size_t size = 24ULL * b.nvol();
+        std::copy_n(source, size, b.ptr(0));
+#ifdef BRIDGE_PACKED_FIELDS
+        convert_spinor(index, packed_b, b);
+        int status = run_native(packed_x, packed_b, residual, count);
+        reverse_spinor(index, x, packed_x);
+#else
+        int status = run_native(x, b, residual, count);
+#endif
+        std::copy_n(x.ptr(0), size, out);
+        return status;
+    }
+};
+
+static int create_solver(BridgeSolver **out, GaugeInput gauge, double kappa,
+                         const int *bc, int iterations, double tol,
+                         const BridgeSolverOptions& opts = {},
+                         int fermion = BRIDGE_WILSON, double csw = 0) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    bool valid = out && gauge.valid() && bc && std::isfinite(kappa)
+              && iterations > 0 && iterations <= (INT_MAX - 1) / 2
+              && tol >= CommonParameters::epsilon_criterion() && tol < 1;
+    for (int d = 0; valid && d < 4; ++d) valid = bc[d] == 1 || bc[d] == -1;
+    valid = valid && std::isfinite(csw) && (fermion != BRIDGE_WILSON || csw == 0)
+          && bridge_fermion_supported(fermion, opts.method, opts.preconditioner, opts.inner_method);
+    if (opts.preconditioner == BRIDGE_MIXED_PRECISION)
+        valid = valid && opts.inner_max_iterations > 0 && opts.inner_max_iterations <= (INT_MAX-1)/2
+                      && opts.inner_tolerance >= 1e-7 && opts.inner_tolerance < 1;
+    else
+        valid = valid && opts.inner_max_iterations == 0 && opts.inner_tolerance == 0;
+    if (uses_basis(opts.method))
+        valid = valid && opts.krylov_dim > 0 && opts.krylov_dim < 46340
+                      && iterations <= (INT_MAX-1) / (2 * opts.krylov_dim);
+    else
+        valid = valid && opts.krylov_dim == 0;
+    if (!all_ranks(valid)) return BRIDGE_INVALID_ARGUMENT;
+    // All C int settings are exactly representable in double.
+    // A mismatched stopping rule can leave peers in different MPI collectives.
+    const double config[] = {kappa, tol, double(iterations), double(bc[0]), double(bc[1]),
+        double(bc[2]), double(bc[3]), double(opts.method), double(opts.preconditioner),
+        double(opts.inner_method), double(opts.inner_max_iterations), opts.inner_tolerance,
+        double(opts.krylov_dim), double(fermion), csw};
+    if (!same_on_all_ranks(config, MPI_DOUBLE)) return BRIDGE_INVALID_ARGUMENT;
+    std::unique_ptr<BridgeSolver> s(new BridgeSolver(kappa, bc, iterations, tol, opts, fermion, csw));
+    s->set_gauge(gauge);
+    *out = s.release();
+    retain_handle();
+    return BRIDGE_OK;
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+static int set_solver_gauge(BridgeSolver *s, GaugeInput u) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(s && u.valid())) return BRIDGE_INVALID_ARGUMENT;
+    s->set_gauge(u);
+    return BRIDGE_OK;
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+int bridge_solver_create(BridgeSolver **out, const double *const gauge[4],
+                         double kappa, const int *bc, int iterations, double tol) {
+    return create_solver(out, {gauge, nullptr, 0, nullptr}, kappa, bc, iterations, tol);
+}
+
+int bridge_solver_set_gauge(BridgeSolver *s, const double *const gauge[4]) {
+    return set_solver_gauge(s, {gauge, nullptr, 0, nullptr});
+}
+
+int bridge_solver_create_field_g(BridgeSolver **out, const double *gauge,
+                                 size_t bytes, double kappa, const int *bc,
+                                 int iterations, double tol) {
+    return create_solver(out, {nullptr, gauge, bytes, nullptr}, kappa, bc, iterations, tol);
+}
+
+int bridge_solver_set_gauge_field_g(BridgeSolver *s, const double *gauge, size_t bytes) {
+    return set_solver_gauge(s, {nullptr, gauge, bytes, nullptr});
+}
+
+int bridge_apply(BridgeSolver *s, double *out, const double *b) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(s && out && b)) return BRIDGE_INVALID_ARGUMENT;
+    return s->run(out, b, nullptr, nullptr);
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+int bridge_solve(BridgeSolver *s, double *out, const double *b, double *res, int *n) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(s && out && b && res && n)) return BRIDGE_INVALID_ARGUMENT;
+    return s->run(out, b, res, n);
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+int bridge_solver_create_native(BridgeSolver **out, const BridgeGauge *g,
+                                double kappa, const int *bc, int iterations, double tol) {
+    return create_solver(out, {nullptr, nullptr, 0, g}, kappa, bc, iterations, tol);
+}
+
+int bridge_solver_create_native_ex(BridgeSolver **out, const BridgeGauge *g,
+                                   double kappa, const int *bc, int iterations, double tol,
+                                   const BridgeSolverOptions *opts) {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(opts != nullptr)) return BRIDGE_INVALID_ARGUMENT;
+    return create_solver(out, {nullptr, nullptr, 0, g}, kappa, bc, iterations, tol, *opts);
+}
+
+int bridge_solver_create_fermion(BridgeSolver **out, const BridgeGauge *g,
+                                  int fermion, double csw, double kappa, const int *bc,
+                                  int iterations, double tol, const BridgeSolverOptions *opts) {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(opts != nullptr)) return BRIDGE_INVALID_ARGUMENT;
+    return create_solver(out, {nullptr, nullptr, 0, g}, kappa, bc, iterations, tol,
+                         *opts, fermion, csw);
+}
+
+int bridge_solver_set_gauge_native(BridgeSolver *s, const BridgeGauge *g) {
+    return set_solver_gauge(s, {nullptr, nullptr, 0, g});
+}
+
+static bool valid_spinors(BridgeFermion *x, const BridgeFermion *b) {
+    return x && b && x != b;
+}
+
+int bridge_apply_native(BridgeSolver *s, BridgeFermion *x, const BridgeFermion *b) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(s && valid_spinors(x, b))) return BRIDGE_INVALID_ARGUMENT;
+    return s->run_native(x->native(), b->native(), nullptr, nullptr);
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+int bridge_solve_native(BridgeSolver *s, BridgeFermion *x, const BridgeFermion *b,
+                        double *res, int *n) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(s && valid_spinors(x, b) && res && n)) return BRIDGE_INVALID_ARGUMENT;
+    return s->run_native(x->native(), b->native(), res, n);
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+int bridge_solver_destroy(BridgeSolver *s) {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!s) return BRIDGE_INVALID_ARGUMENT;
+    delete s;
+    release_handle();
+    return BRIDGE_OK;
+}

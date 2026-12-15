@@ -2,8 +2,9 @@ export BridgeDiracOperator
 
 """
     BridgeDiracOperator(U, ctx::BridgeContext; kappa, kwargs...)
+    BridgeDiracOperator(g::BridgeNativeGaugefield; kappa, kwargs...)
 
-Create a Wilson operator with a private copy of the links and the options
+Create a Wilson or Wilson-Clover operator with a private copy of the links and the options
 of [`BridgeSolver`](@ref). Use `set_gauge!(D, U)` after updating the links.
 `D'` and `DdagD_operator(D)` borrow the solver and its work buffers.
 Use one operator per simultaneous call. Close D before closing ctx.
@@ -16,16 +17,24 @@ struct BridgeDiracOperator{S,F} <: Dirac_operator{4}
 end
 
 function BridgeDiracOperator(U, ctx::BridgeContext; kwargs...)
-    b = bridge_fermion(Array{ComplexF64}(undef, 3, 4, ctx.PN...); ctx.PEs, ctx.comm)
-    x, tmp = similar(b), similar(b)
-    solver = to_bridge_native(U, ctx) do links
-        BridgeSolver(links; kwargs...)
+    return to_bridge_native(U, ctx) do links
+        BridgeDiracOperator(links; kwargs...)
     end
-    return BridgeDiracOperator(solver, b, x, tmp)
 end
 
-function BridgeDiracOperator(f::Function, U, ctx::BridgeContext; kwargs...)
-    D = BridgeDiracOperator(U, ctx; kwargs...)
+function BridgeDiracOperator(links::BridgeNativeGaugefield; kwargs...)
+    ctx = links.context
+    b = bridge_fermion(Array{ComplexF64}(undef, 3, 4, ctx.PN...); ctx.PEs, ctx.comm)
+    x, tmp = similar(b), similar(b)
+    return BridgeDiracOperator(BridgeSolver(links; kwargs...), b, x, tmp)
+end
+
+BridgeDiracOperator(f::Function, U, ctx::BridgeContext; kwargs...) =
+    _with_bridge_operator(f, BridgeDiracOperator(U, ctx; kwargs...))
+BridgeDiracOperator(f::Function, g::BridgeNativeGaugefield; kwargs...) =
+    _with_bridge_operator(f, BridgeDiracOperator(g; kwargs...))
+
+function _with_bridge_operator(f, D)
     try
         return f(D)
     finally
@@ -65,7 +74,7 @@ Base.size(A::BridgeAdjoint) = size(A.parent)
 Dirac_operators.get_boundarycondition(D::BridgeDiracOperator) = collect(D.solver.boundary)
 Dirac_operators.get_boundarycondition(A::BridgeNormal) = Dirac_operators.get_boundarycondition(A.dirac)
 
-function set_gauge!(D::BridgeDiracOperator, links::BridgeNativeField{:gauge})
+function set_gauge!(D::BridgeDiracOperator, links::BridgeNativeGaugefield)
     set_gauge!(D.solver, links)
     return D
 end
@@ -107,7 +116,7 @@ end
 
 function _bridge_solve!(out, D::BridgeDiracOperator, b)
     r = solve!(out, D.solver, b)
-    r.converged || error("Bridge++ Wilson inversion failed: $r")
+    r.converged || error("Bridge++ $(D.solver.fermion) inversion failed: $r")
     return r
 end
 function _bridge_solve!(out, A::BridgeAdjoint, b)
@@ -145,6 +154,12 @@ function _bridge_solve!(out, A::BridgeNormal, b)
         pass == 2 && error("Bridge++ D†D inversion failed with relative residual $residual")
     end
 end
+
+# The native C path bypasses the Julia spinor staging buffers.
+mul!(y::BridgeNativeFermion{:Wilson}, D::BridgeDiracOperator, x::BridgeNativeFermion{:Wilson}) =
+    mul!(y, D.solver, x)
+solve_DinvX!(x::BridgeNativeFermion{:Wilson}, D::BridgeDiracOperator, b::BridgeNativeFermion{:Wilson}) =
+    _bridge_solve!(x, D, b)
 
 # Specialize each operator separately to take precedence over the existing
 # generic Dirac, adjoint and normal-equation methods.

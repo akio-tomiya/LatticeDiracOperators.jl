@@ -1,0 +1,23 @@
+BRIDGE_FERMION_1 {
+  global:
+    bridge_fermion_abi_version;
+    bridge_fermion_create;
+    bridge_fermion_write;
+    bridge_fermion_read;
+    bridge_fermion_destroy;
+    bridge_solver_create;
+    bridge_solver_set_gauge;
+    bridge_solver_create_field_g;
+    bridge_solver_set_gauge_field_g;
+    bridge_apply;
+    bridge_solve;
+    bridge_solver_supported;
+    bridge_solver_create_native_ex;
+    bridge_fermion_supported;
+    bridge_solver_create_fermion;
+    bridge_solver_create_native;
+    bridge_solver_set_gauge_native;
+    bridge_apply_native;
+    bridge_solve_native;
+    bridge_solver_destroy;
+};
