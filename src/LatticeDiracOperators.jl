@@ -113,6 +113,7 @@ export WilsonFermion_4D_Bridge, bridge_fermion, bridge_buffer, to_bridge, from_b
 export BridgeContext, BridgeNativeField, to_bridge_native, bridge_handle, copy_bridge!
 include("BridgePP/fermionfields.jl")
 include("BridgePP/solvers.jl")
+include("BridgePP/operators.jl")
 export DomainwallFermion_5D_MPILattice,
     MobiusDomainwallFermion_5D_MPILattice
 export import_domainwall_physical_source!, solve_domainwall_physical_propagator!

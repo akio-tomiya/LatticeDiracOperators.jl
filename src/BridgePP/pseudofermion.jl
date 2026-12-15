@@ -66,11 +66,6 @@ function md_action_workspace(a::BridgePseudofermionMDAction, U)
             derivative=map(similar, U))
 end
 
-function _bridge_gamma5!(b)
-    @views bridge_buffer(b)[:, 1:2, :, :, :, :] .*= -1
-    return b
-end
-
 function _bridge_invert!(out, a, rhs)
     clear_fermion!(out)
     result = solve!(out, a.solver, rhs)

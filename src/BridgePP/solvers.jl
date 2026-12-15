@@ -30,6 +30,7 @@ mutable struct BridgeSolver{C}
     context::C
     handle::Ptr{Cvoid}
     const kappa::Float64
+    const tolerance::Float64
     const boundary::NTuple{4,Cint}
 end
 
@@ -57,7 +58,7 @@ function BridgeSolver(gauge::BridgeNativeField{:gauge}; kappa, fermion=:Wilson,
         something(inner_tolerance, mixed ? 1e-4 : 0.0), BridgePP.count_arg(dim))
     bc = valid ? Cint[boundary...] : zeros(Cint, 4)
     handle = BridgePP.create_solver(ctx, gauge.handle, kappa, bc, maxiter, tolerance, opts)
-    return BridgeSolver(ctx, handle, Float64(kappa), Tuple(bc))
+    return BridgeSolver(ctx, handle, Float64(kappa), Float64(tolerance), Tuple(bc))
 end
 
 function BridgeSolver(f::Function, g::BridgeNativeField{:gauge}; kwargs...)

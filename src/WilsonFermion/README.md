@@ -150,6 +150,44 @@ fields. Bridge++ handles halo communication and global reductions. Close
 the context before finalizing MPI. If Julia started MPI, Julia retains
 responsibility for finalization.
 
+## Bridge++ operators on JuliaQCD spinors
+
+`BridgeDiracOperator(U, ctx; kappa, kwargs...)` copies the current links
+into a new `BridgeSolver` and reuses three standard spinor buffers.
+Use ordinary 4D Wilson spinors or `WilsonFermion_4D_Bridge` buffers.
+For LatticeMatrices spinors the boundary phases must match the solver.
+A call can use the same source and destination because it first copies
+the source into private storage.
+
+```julia
+D = BridgeDiracOperator(U, ctx; kappa=0.12, tolerance=1e-12)
+normal = DdagD_operator(D)      # also D' * D
+mul!(y, D', x)
+r = solve_DinvX!(x, normal, y)
+set_gauge!(D, updated_links)
+results = solve_DinvX!(solutions, D, sources)
+close(D)
+```
+
+The adjoint uses γ₅ D γ₅. A normal solve first inverts D† and then D.
+The relative residual is evaluated for the full product over all ranks.
+If it exceeds the requested tolerance, the solver applies the inverse to
+the residual once and checks again. The reported `nconv` sums Bridge++
+counts for all constituent solves. Residuals refer to double precision
+before rounding the result into a lower-precision destination.
+A failed `solve_DinvX!` raises an error and leaves that destination unchanged.
+
+For multiple sources, pass equal-length vectors of independent fields on
+all ranks. The solves run sequentially in input order. They share the
+operator's storage and return one result per source. Avoid overlapping
+outputs with later inputs. To continue after a nonconverged solve, use
+`solve!(solutions, solver, sources)` with the low-level `BridgeSolver`
+and standard or native Bridge++ spinors.
+
+The adjoint and normal operators borrow D. They see any subsequent
+`set_gauge!(D, U)` update. Use separate operators for concurrent calls and
+close D before ctx. See the [executable example](../../examples/bridgepp/wilson_operator.jl).
+
 ## Bridge++ inversions in Wilson HMC
 
 Construct `pf` as a regular two-flavor `PseudofermionMDAction`. With a

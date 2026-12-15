@@ -19,12 +19,15 @@ export JULIA_PROJECT="$PWD/benchmark/bridgepp"
 export OMP_NUM_THREADS=1
 lib=/absolute/path/to/libbridge_c.so
 julia examples/bridgepp/wilson_solver.jl "$lib"
+julia examples/bridgepp/wilson_operator.jl "$lib"
 julia examples/bridgepp/solver_reuse.jl "$lib"
 mpirun -n 2 julia examples/bridgepp/wilson_hmc.jl "$lib" 12 3
 ```
 
 - [Wilson solve](wilson_solver.jl) constructs a known solution, forms the
   source in Julia and verifies the Bridge++ solution with the Julia operator.
+- [Operator interface](wilson_operator.jl) uses ordinary JuliaQCD Wilson
+  fields for D, D†, D†D and a pair of right-hand sides.
 - [Solver reuse](solver_reuse.jl) replaces the gauge configuration, updates
   the solver and solves a second system using native spinors.
 - [Wilson HMC](wilson_hmc.jl) takes the lattice extent and trajectory count

@@ -14,6 +14,9 @@
 - Add `BridgeSolver`, `bridge_solvers`, `solve!`, `mul!` and `set_gauge!`
   for the Wilson operator. Reuse a solver across right-hand sides and link
   updates. Query supported methods for the loaded CPU, QXS or OpenACC build.
+- Add `BridgeDiracOperator(U, ctx; kappa, ...)` to apply and invert D,
+  D† and D†D with the existing `mul!` and `solve_DinvX!` interfaces.
+  A vector of sources reuses the same solver and work buffers.
 - Add an optional `BridgePseudofermionMDAction` for two degenerate Wilson
   flavors and a Sexton–Weingarten HMC example.
 
@@ -67,6 +70,34 @@ The [reuse example](examples/bridgepp/solver_reuse.jl) updates the links
 with `copy_bridge!` and refreshes the solver's copy with `set_gauge!`.
 See the [Wilson interface](src/WilsonFermion/README.md) for solver choices,
 mixed precision, MPI conventions and handle lifetimes.
+
+### Wilson operators and multiple right-hand sides
+
+The [operator example](examples/bridgepp/wilson_operator.jl) uses ordinary
+JuliaQCD Wilson fields. The operator handles conversions and owns the solver.
+Each of the following calls uses the same copy of the gauge links.
+
+```julia
+ctx = BridgeContext(lib, U)
+D = BridgeDiracOperator(U, ctx; kappa=0.12, tolerance=1e-12)
+x = similar(source)
+mul!(x, D', source)
+direct = solve_DinvX!(x, D, source)
+adjoint_result = solve_DinvX!(x, D', source)
+normal = solve_DinvX!(x, D' * D, source)
+
+sources = [source, another_source]
+solutions = map(similar, sources)
+results = solve_DinvX!(solutions, D, sources)
+close(D)
+close(ctx)
+```
+
+`DdagD_operator(D)` and `D' * D` refer to the same normal operator.
+The solve checks the residual of D†D after the two inversions and applies
+one correction if needed. The high-level interface raises an error if
+convergence fails. Each successful result has `converged`, `residual` and
+`nconv` fields. Call `set_gauge!(D, U)` to refresh all three views.
 
 ### Wilson HMC
 
