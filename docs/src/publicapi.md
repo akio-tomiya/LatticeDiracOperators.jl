@@ -13,6 +13,8 @@ StaggeredFermion_4D_MPILattice
 DomainwallFermion_5D_MPILattice
 Dirac_operator
 DdagD_operator
+set_parameters!
+set_solver_parameters!
 ```
 
 ## Solvers
@@ -42,11 +44,16 @@ refresh_pseudofermion!
 ## Optional Bridge++ interface
 
 See [Wilson and Wilson--clover](wilson.md#Optional-Bridge-integration)
-for the distinction between standard storage and a native solve.
+for the distinction between standard storage and a native solve. The
+combined wrapper also supports staggered, Shamir, Möbius, generalized
+domain-wall and overlap operators. Use `set_lowmodes!(D, modes)` to project
+the modes returned by `bridge_lowmodes` and `set_lowmodes!(D, nothing)`
+to disable projection. Recompute them after changing the links or parameters.
 
 ```@docs
 WilsonFermion_4D_Bridge
 StaggeredFermion_4D_Bridge
+DomainwallFermion_5D_Bridge
 bridge_fermion
 LatticeDiracOperators.build_bridge_wrapper
 BridgeNativeFermion
@@ -55,6 +62,11 @@ bridge_solvers
 solve!
 set_gauge!
 BridgeDiracOperator
+BridgeWallOperator
+apply_sign!
+bridge_lowmodes
+apply_rational!
+set_rational_parameters!
 BridgePseudofermionMDAction
 ```
 

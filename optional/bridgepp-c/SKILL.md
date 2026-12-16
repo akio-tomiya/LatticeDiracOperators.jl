@@ -1,6 +1,6 @@
 ---
 name: bridgepp-fermion-c
-description: Build and verify the optional Bridge++ C interface for Wilson, Wilson-Clover and staggered operators, fermion fields and solvers in LatticeDiracOperators.jl.
+description: Build and verify the optional Bridge++ C interface for Wilson, Wilson-Clover, staggered, domain-wall, Möbius and overlap operators in LatticeDiracOperators.jl.
 ---
 
 # Build the combined Bridge++ library
@@ -42,7 +42,7 @@ export OMP_NUM_THREADS=1
 make
 lib="$BUILD_ROOT/$BACKEND/libbridge_ldo.so"
 ldd "$lib"
-nm -D --defined-only "$lib" | grep -E 'bridge_(abi_version|fermion_abi_version|solver_create_fermion|solve_native|fermion_force_udiv|staggered_rational_udiv)'
+nm -D --defined-only "$lib" | grep -E 'bridge_(abi_version|fermion_abi_version|solver_create_fermion|solve_native|fermion_force_udiv|staggered_rational_udiv|chiral_solver|wall_force_udiv|overlap_sign)'
 make check
 make check-mpi
 ```
@@ -57,6 +57,9 @@ JACC and MPI. Use a fresh process for each test.
 julia ../../examples/bridgepp/wilson_solver.jl "$lib"
 julia ../../test/bridgepp/test_clover.jl "$lib"
 julia ../../test/bridgepp/test_smearing.jl "$lib"
+julia ../../test/bridgepp/test_chiral_solvers.jl "$lib"
+mpirun -n 2 julia ../../test/bridgepp/test_chiral.jl "$lib"
+mpirun -n 2 julia ../../test/bridgepp/test_overlap.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_clover.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_smearing.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_normal.jl "$lib"

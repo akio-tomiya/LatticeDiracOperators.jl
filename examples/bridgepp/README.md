@@ -29,6 +29,10 @@ julia examples/bridgepp/solver_reuse.jl "$lib"
 mpirun -n 2 julia examples/bridgepp/wilson_hmc.jl "$lib" 12 3
 mpirun -n 2 julia examples/bridgepp/clover_hmc.jl "$lib" 12 3
 mpirun -n 2 julia examples/bridgepp/staggered_hmc.jl "$lib" 12 3 4
+julia examples/bridgepp/common_interface.jl "$lib" 12
+julia examples/bridgepp/device_rhmc.jl "$lib" 12
+julia examples/bridgepp/smeared_rhmc.jl "$lib" 12
+julia examples/bridgepp/domainwall_hmc.jl "$lib"
 ```
 
 - [Wilson solve](wilson_solver.jl) constructs a known solution, forms the
@@ -46,8 +50,14 @@ mpirun -n 2 julia examples/bridgepp/staggered_hmc.jl "$lib" 12 3 4
 - [Staggered HMC](staggered_hmc.jl) uses the one-link operator at mass
   0.7. The final argument selects one or two flavors (RHMC with multishift
   CG), four flavors (default, even sites) or eight flavors (full lattice).
-  All three HMC
-  examples share the [integrator and acceptance step](hmc_common.jl).
+- [Common interface](common_interface.jl) changes the staggered mass
+  and runs one two-flavor RHMC trajectory. [Device transfers](device_rhmc.jl)
+  and [stout smearing](smeared_rhmc.jl) use the same driver with a JACC
+  force. Direct GPU transfers require JACC CUDA and the OpenACC wrapper.
+- [Möbius domain-wall HMC](domainwall_hmc.jl) runs one two-flavor
+  trajectory on a 4⁴ lattice with L5 = 4 and two stout steps. See the
+  [generalized operator example](../../optional/bridgepp-c/bridge.md#update-generalized-domain-wall-coefficients)
+  to change the coefficients on each layer.
 
 The MPI examples partition the time direction. Choose a rank count that
 divides its extent. See the [Bridge++ guide](../../optional/bridgepp-c/bridge.md)

@@ -54,6 +54,26 @@ function wall_test(ctx,U,gauge,family)
         @test solve_domainwall_physical_propagator!(y,y4,z,D,s4).converged
         import_domainwall_physical_source!(y,ref,s4)
         @test to_bridge(y).f ≈ to_bridge(z).f rtol=1e-12
+        if family === :GeneralizedDomainwall
+            @test_throws ArgumentError set_parameters!(D; L5=6)
+            @test_throws ArgumentError set_parameters!(D; as=fill(1.1,4))
+            @test_throws ArgumentError set_parameters!(D; bs=ones(3))
+            bs = [1.6,1.4,1.3,1.5]
+            cs = bs .- 1
+            mul!(z,D.D5DW,x)
+            @test set_parameters!(D; bs,cs) === D
+            mul!(y,D.D5DW,x)
+            @test !isapprox(to_bridge(y).f,to_bridge(z).f)
+            set_parameters!(D; M=-0.9,mass=0.45)
+            BridgeDiracOperator(U,ctx; fermion=family,L5=4,M=-0.9,mass=0.45,
+                                bs,cs,tolerance=1e-12) do fresh
+                for (A,B) in ((D.D5DW,fresh.D5DW),(D.D5DW_PV,fresh.D5DW_PV),(D,fresh))
+                    mul!(y,A,x)
+                    mul!(z,B,x)
+                    @test to_bridge(y).f ≈ to_bridge(z).f rtol=1e-10
+                end
+            end
+        end
         set_parameters!(D; mass=0.55)
         @test D.D5DW_PV.solver.mass == 1.0
         action = FermiAction(D,Dict("Nf"=>2))

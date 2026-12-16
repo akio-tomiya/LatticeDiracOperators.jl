@@ -12,6 +12,7 @@ staggered supports one, two, four or eight flavors.
 | Select Bridge++ in an existing Julia driver | [`Dirac_operator`, `FermiAction`, `PseudofermionMDAction`](#common-julia-interface) | `libbridge_ldo.so` |
 | Apply or invert D, D† or D†D on Julia fields | [`BridgeDiracOperator`](#solve-on-julia-fields) | `libbridge_ldo.so` |
 | Solve wall systems or run two-flavor HMC | [Domain-wall and Möbius](#domain-wall-and-möbius-operators) | `libbridge_ldo.so` |
+| Change the fifth-coordinate coefficients | [Generalized domain-wall updates](#update-generalized-domain-wall-coefficients) | `libbridge_ldo.so` |
 | Solve overlap systems and project low modes | [Overlap and the sign function](#overlap-and-the-sign-function) | `libbridge_ldo.so` |
 | Convert spinors on the GPU and compute staggered RHMC forces | [Direct GPU transfers](#direct-gpu-transfers) | OpenACC `libbridge_ldo.so` |
 | Reuse native allocations and inspect convergence | [`BridgeSolver`](#reuse-native-fields) | `libbridge_ldo.so` |
@@ -429,11 +430,33 @@ height of `-M` to the C interface. Choose `L5 ≥ 2`.
 | `:MobiusDomainwall` | `b=2, c=1` by default | `(b+c)/2`, `(b-c)/2` |
 | `:GeneralizedDomainwall` | `bs`, `cs` each contain L5 real entries | `bs[s]`, `cs[s]` directly |
 
-The generalized form supports unit row scaling (`as=ones(L5)`). Supply
-positive `bs`. For example, use `bs=[1.3,1.5,1.6,1.4]` and `cs=bs .- 1`.
-Update both factors through the outer operator. Changing L5 requires
-creating a new operator and matching fields. Refresh pseudofermions after
-changing the physical parameters.
+### Update generalized domain-wall coefficients
+
+At fixed L5, update the outer operator so the physical and Pauli–Villars
+factors receive the same kernel parameters. The regulator mass stays at
+one. Omitted parameters keep their values. For example, with the same
+`U` and open `ctx` as above:
+
+```julia
+BridgeDiracOperator(U, ctx; fermion=:GeneralizedDomainwall,
+                    mass=0.5, M=-1.0, L5=4) do D
+    bs = [1.3, 1.5, 1.6, 1.4]
+    set_parameters!(D; bs, cs=bs .- 1)
+    set_parameters!(D; mass=0.45, M=-0.9)
+    set_solver_parameters!(D; tolerance=1e-12, maxiter=2000)
+    # Apply D or solve with the updated parameters here.
+end
+```
+
+Supply L5 finite entries in each vector, with positive `bs`. The relation
+`cs=bs .- 1` is an example. The wrapper requires `as=ones(L5)` and
+`-4 < M < 0`. Pass new coefficient values to `set_parameters!` after
+editing a vector. Changing L5 requires new fields and a new operator.
+
+Use identical values on all MPI ranks. Change physical parameters between
+trajectories and refresh pseudofermions before the next trajectory. When
+changing `boundary`, match the boundary signs of the external fields and
+recreate any MD workspaces that use the old signs.
 
 ### Raw factors and physical propagators
 

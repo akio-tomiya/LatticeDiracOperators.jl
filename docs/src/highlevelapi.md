@@ -176,5 +176,7 @@ a trajectory. Refresh the pseudofermions before the next trajectory.
 
 For Julia solvers, `tolerance` sets the absolute residual norm threshold.
 To specify its square use `set_solver_parameters!(D; eps_CG=1e-20, MaxCGstep=2000)`.
-Bridge++ uses relative residuals. Its optional wrapper has separate build
-instructions and examples in the Bridge++ guide in `optional/bridgepp-c`.
+Bridge++ uses relative residuals. Its generalized domain-wall operator
+supports updates to `mass`, `M`, `bs`, `cs` and `boundary` at fixed L5.
+The Bridge++ wrapper requires every `as` entry to be one. See
+`optional/bridgepp-c/bridge.md` for build instructions and examples.

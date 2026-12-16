@@ -196,9 +196,10 @@ solver tolerances, contour coordinates, and host memory requirements.
     tolerance in a separate process before starting a long run.
 
 Gaugefields.jl v1.1.18 provides the runtime and gauge storage.
-LatticeDiracOperators.jl adds Wilson and staggered spinors and solvers for
-Wilson, Wilson-Clover and staggered operators. Standard spinors use a
-halo-free host buffer. Conversion works without a Bridge++ installation.
+LatticeDiracOperators.jl adds fermion fields and solvers. Wilson,
+Wilson-Clover and overlap share the four-dimensional Wilson spinor format.
+Standard spinors use a halo-free host buffer. Conversion works without
+a Bridge++ installation.
 
 ```julia
 b = to_bridge(source)

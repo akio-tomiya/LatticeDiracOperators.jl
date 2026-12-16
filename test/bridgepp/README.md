@@ -26,6 +26,8 @@ julia test_smeared_hmc.jl "$lib"
 julia test_normal.jl "$lib"
 julia test_parameters.jl "$lib"
 mpirun -n 2 julia test_julia_wilson.jl "$lib"
+mpirun -n 2 julia test_chiral.jl "$lib"
+mpirun -n 2 julia test_overlap.jl "$lib"
 mpirun -n 2 julia test_julia.jl "$lib"
 mpirun -n 2 julia test_clover.jl "$lib"
 mpirun -n 2 julia test_operators.jl "$lib"
@@ -38,6 +40,10 @@ mpirun -n 2 julia test_smeared_hmc.jl "$lib"
 mpirun -n 2 julia test_normal.jl "$lib"
 mpirun -n 2 julia test_parameters.jl "$lib"
 ```
+
+The wall tests compare the updated physical factor, Pauli–Villars factor
+and ratio with a fresh generalized domain-wall operator. They also check
+the force against finite differences with and without stout smearing.
 
 To test compilation separately, run `julia test_build.jl /path/to/build cpu`.
 Supply a Bridge++ source directory instead to include the upstream build.
