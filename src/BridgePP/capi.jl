@@ -89,4 +89,34 @@ function solve_system!(ctx, solver, dst, src, name=dst isa Ptr ? :bridge_solve_n
     return (; converged=iszero(rc), residual=residual[], nconv=Int(nconv[]))
 end
 
+function set_parameters!(ctx, handle, parameter, csw, bc, maxiter, tolerance)
+    ptr = Ref(handle)
+    rc = ccall(symbol(ctx, :bridge_solver_set_parameters), Cint,
+        (Ref{Ptr{Cvoid}}, Cdouble, Cdouble, Ptr{Cint}, Cint, Cdouble),
+        ptr, parameter, csw, bc, count_arg(maxiter), tolerance)
+    rc == 1 && throw(ArgumentError("invalid or inconsistent Bridge++ parameters across ranks"))
+    check_status(rc, :bridge_solver_set_parameters)
+    return ptr[]
+end
+
+function rational!(ctx, handle, out, source, coeffs, force)
+    n = coeffs.n
+    a, b = coeffs.α, coeffs.β
+    if length(a) != n || length(b) != n
+        n = -1 # reject collectively before reading either input array
+    elseif !issorted(b)
+        order = sortperm(b)
+        a, b = a[order], b[order]
+    end
+    residual, nconv = Ref{Cdouble}(), Ref{Cint}()
+    rc = ccall(symbol(ctx, :bridge_staggered_rational), Cint,
+        (Ptr{Cvoid}, Ptr{ComplexF64}, Csize_t, Ptr{ComplexF64}, Cint, Cint, Cdouble,
+         Ptr{Cdouble}, Ptr{Cdouble}, Ref{Cdouble}, Ref{Cint}),
+        handle, out, sizeof(out), source, force, count_arg(n), coeffs.α0, a, b, residual, nconv)
+    rc == 1 && throw(ArgumentError("expected consistent finite coefficients and distinct positive shifts on all ranks"))
+    rc == 3 && error("Bridge++ multishift CG failed the true residual check: $(residual[])")
+    check_status(rc, :bridge_staggered_rational)
+    return (; converged=true, residual=residual[], nconv=Int(nconv[]))
+end
+
 end

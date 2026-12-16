@@ -2,7 +2,7 @@
 include("hmc_common.jl")
 
 function staggered_system(L; mass=0.7, beta=5.5, Nf=4)
-    Nf in (4, 8) || throw(ArgumentError("choose four or eight staggered flavors"))
+    Nf in (1, 2, 4, 8) || throw(ArgumentError("choose one, two, four or eight staggered flavors"))
     U, gauge = hot_plaquette_system(L, beta)
     noise = Initialize_pseudofermion_fields(U[1], "staggered")
     D = Dirac_operator(U, noise, Dict{String,Any}(

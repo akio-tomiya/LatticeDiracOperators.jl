@@ -164,6 +164,7 @@ export NHYPSmearedFermiAction, refresh_nhyp_pseudofermions!
 export SmearedFermiAction, refresh_smeared_pseudofermions!
 
 include("PseudofermionMDAction.jl")
+include("BridgePP/rational.jl")
 include("BridgePP/pseudofermion.jl")
 
 export PseudofermionMDAction, BridgePseudofermionMDAction, refresh_pseudofermion!, reset_trajectory_state!

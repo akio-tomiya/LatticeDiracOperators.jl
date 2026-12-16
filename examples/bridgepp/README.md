@@ -44,8 +44,9 @@ mpirun -n 2 julia examples/bridgepp/staggered_hmc.jl "$lib" 12 3 4
 - [Wilson-Clover HMC](clover_hmc.jl) uses the same trajectory parameters
   with cSW = 1.2, direct Bridge++ CG on D†D and the Bridge++ Clover force.
 - [Staggered HMC](staggered_hmc.jl) uses the one-link operator at mass
-  0.7 and direct Bridge++ CG. The final argument selects four flavors
-  (default, even sites) or eight flavors (full lattice). All three HMC
+  0.7. The final argument selects one or two flavors (RHMC with multishift
+  CG), four flavors (default, even sites) or eight flavors (full lattice).
+  All three HMC
   examples share the [integrator and acceptance step](hmc_common.jl).
 
 The MPI examples partition the time direction. Choose a rank count that

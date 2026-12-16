@@ -44,12 +44,13 @@ mutable struct BridgeSolver{C}
     context::C
     handle::Ptr{Cvoid}
     const fermion::Symbol
-    const csw::Float64
-    const kappa::Union{Nothing,Float64}
-    const mass::Union{Nothing,Float64}
+    csw::Float64
+    kappa::Union{Nothing,Float64}
+    mass::Union{Nothing,Float64}
     const method::Symbol
-    const tolerance::Float64
-    const boundary::NTuple{4,Cint}
+    maxiter::Int
+    tolerance::Float64
+    boundary::NTuple{4,Cint}
 end
 
 function BridgeSolver(gauge::BridgeNativeGaugefield; kappa=nothing, mass=nothing, fermion=:Wilson, csw=0.0,
@@ -81,7 +82,7 @@ function BridgeSolver(gauge::BridgeNativeGaugefield; kappa=nothing, mass=nothing
     handle = BridgeFermionAPI.create_solver(ctx, gauge.handle, fermion, csw, something(parameter, 0.0), bc, maxiter, tolerance, opts)
     return BridgeSolver(ctx, handle, fermion, Float64(csw),
                         staggered ? nothing : Float64(kappa), staggered ? Float64(mass) : nothing,
-                        solver, Float64(tolerance), Tuple(bc))
+                        solver, Int(maxiter), Float64(tolerance), Tuple(bc))
 end
 
 function BridgeSolver(f::Function, g::BridgeNativeGaugefield; kwargs...)
@@ -105,7 +106,7 @@ end
 function Base.close(s::BridgeSolver)
     isopen(s) || return
     BridgeFermionAPI.destroy_solver(s.context, s.handle)
-    s.handle = C_NULL
+    setfield!(s, :handle, Ptr{Cvoid}(C_NULL))
     return nothing
 end
 
@@ -151,4 +152,44 @@ before this function can return a result.
 function solve!(x::_BridgeSpinor, s::BridgeSolver, b::_BridgeSpinor)
     dst, src = _solver_buffers(s, x, b)
     return GC.@preserve x b BridgeFermionAPI.solve_system!(s.context, bridge_handle(s), dst, src)
+end
+
+# Changing one Julia field directly would silently detach it from the C handle.
+Base.setproperty!(::BridgeSolver, ::Symbol, value) =
+    throw(ArgumentError("use set_parameters! or set_solver_parameters! to update Bridge++"))
+
+function _bridge_reconfigure!(s, kappa, mass, csw, boundary, maxiter, tolerance)
+    staggered = s.fermion === :Staggered
+    parameter = staggered ? mass : kappa
+    valid = !isnothing(parameter) && isnothing(staggered ? kappa : mass) &&
+            length(boundary) == 4 && all(x -> x == 1 || x == -1, boundary)
+    bc = valid ? Cint[boundary...] : zeros(Cint, 4)
+    value = Float64(something(parameter, 0.0))
+    csw, tolerance = Float64(csw), Float64(tolerance)
+    handle = BridgeFermionAPI.set_parameters!(s.context, bridge_handle(s), value,
+                                              csw, bc, maxiter, tolerance)
+    setfield!(s, :handle, handle)
+    setfield!(s, staggered ? :mass : :kappa, value)
+    setfield!(s, :csw, csw)
+    setfield!(s, :boundary, Tuple(bc))
+    setfield!(s, :maxiter, Int(maxiter))
+    setfield!(s, :tolerance, tolerance)
+    return s
+end
+
+"""
+    set_parameters!(D; mass, kappa, csw, boundary)
+
+Change the supplied physical parameters of a BridgeDiracOperator or BridgeSolver
+collectively. Keep the current gauge and solver options. Reacquire raw handles
+after any change. An HMC action still requires a matching Julia operator.
+"""
+function set_parameters!(s::BridgeSolver; mass=s.mass, kappa=s.kappa, csw=s.csw,
+                         boundary=s.boundary)
+    return _bridge_reconfigure!(s, kappa, mass, csw, boundary, s.maxiter, s.tolerance)
+end
+
+"""Change the outer tolerance or iteration limit on every rank, preserving the method."""
+function set_solver_parameters!(s::BridgeSolver; maxiter=s.maxiter, tolerance=s.tolerance)
+    return _bridge_reconfigure!(s, s.kappa, s.mass, s.csw, s.boundary, maxiter, tolerance)
 end

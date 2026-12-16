@@ -10,6 +10,7 @@ on every rank. Skip the standalone Gaugefields build when using this library.
 > On the standard CPU backend, Bridge++ 2.1.3 calls `exit(EXIT_FAILURE)`
 > on iteration exhaustion. This terminates the calling C or Julia process
 > and may end the MPI job. No status code reaches the caller in this case.
+> RHMC multishift CG also exits on exhaustion on QXS and OpenACC.
 > See [iteration limits](bridge.md#what-happens-at-the-iteration-limit).
 
 Agent build instructions are in [SKILL.md](SKILL.md).
@@ -202,6 +203,7 @@ julia ../../examples/bridgepp/wilson_solver.jl "$lib"
 julia ../../test/bridgepp/test_clover.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_clover.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_normal.jl "$lib"
+mpirun -n 2 julia ../../test/bridgepp/test_parameters.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_staggered_hmc.jl "$lib"
 ```
 
@@ -238,6 +240,12 @@ and HMC with Wilson, Wilson-Clover and one-link staggered fermions.
   Gaussian noise for four flavors and `bridge_apply_adjoint` for eight.
   Both paths use full-volume buffers with six doubles per site and require
   even global lattice extents.
+- `bridge_solver_set_parameters` takes a pointer to the solver handle.
+  It preserves the gauge and may replace the handle on success.
+  `bridge_staggered_rational` accepts a constant, weights and ascending
+  positive shifts. It returns a spinor for `force=0` or a weighted
+  Bridge++ force in Field_G storage for `force=1`. The QXS build needs
+  the unmodified `lib/Solver/ashiftsolver_CG-tmpl.h` header.
 - Standard CPU solves call the Bridge++ `Solver` classes directly. The
   wrapper passes the iteration limit and squared tolerance to Bridge++.
   It checks the full residual when the solver returns.

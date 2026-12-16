@@ -17,6 +17,7 @@ julia test_operators.jl "$lib"
 julia test_hmc.jl "$lib"
 julia test_staggered_hmc.jl "$lib"
 julia test_normal.jl "$lib"
+julia test_parameters.jl "$lib"
 mpirun -n 2 julia test_julia_wilson.jl "$lib"
 mpirun -n 2 julia test_julia.jl "$lib"
 mpirun -n 2 julia test_clover.jl "$lib"
@@ -24,6 +25,7 @@ mpirun -n 2 julia test_operators.jl "$lib"
 mpirun -n 2 julia test_hmc.jl "$lib"
 mpirun -n 2 julia test_staggered_hmc.jl "$lib"
 mpirun -n 2 julia test_normal.jl "$lib"
+mpirun -n 2 julia test_parameters.jl "$lib"
 ```
 
 To test compilation separately, run `julia test_build.jl /path/to/build cpu`.
@@ -56,7 +58,9 @@ preconditioning. On packed backends this test deliberately stops CG
 after one iteration and checks the returned status and iteration count.
 The corresponding `not converged` messages are expected.
 
-The staggered HMC test checks both four and eight flavors. It compares
+The parameter test checks physical and solver updates, rejected changes,
+a mass scan, multishift CG and nondefault rational orders and bounds.
+The staggered HMC test checks one, two, four and eight flavors. It compares
 the source, potential, projected force, Hamiltonian change and updated links
 against Julia on the same hot gauge and tests reversibility.
 

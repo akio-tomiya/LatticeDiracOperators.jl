@@ -213,3 +213,13 @@ function solve!(xs::AbstractVector{<:_BridgeSpinor}, s::BridgeSolver,
                 bs::AbstractVector{<:_BridgeSpinor})
     return _bridge_batch(solve!, xs, s, bs, s)
 end
+
+function set_parameters!(D::BridgeDiracOperator; kwargs...)
+    set_parameters!(D.solver; kwargs...)
+    return D
+end
+
+function set_solver_parameters!(D::BridgeDiracOperator; kwargs...)
+    set_solver_parameters!(D.solver; kwargs...)
+    return D
+end

@@ -17,21 +17,22 @@ function compare_staggered(ctx, system, Nf)
     s = BridgeSolver(links; fermion=:Staggered, mass, solver=:CG)
     action = BridgePseudofermionMDAction(pf, links, s)
     refresh_pseudofermion!(action, U, noise; seed=UInt64(23), sweep=1)
-    @test action.solves == 0
+    @test action.solves == (Nf in (1, 2) ? 1 : 0)
 
     # Form the reference source independently in Julia from the same Gaussian.
     expected = similar(noise)
-    mul!(expected, pf.action.diracoperator', noise)
-    Nf == 4 && clear_fermion!(expected, false)
+    if Nf in (1, 2)
+        sample_pseudofermions!(expected, U, pf.action, noise)
+    else
+        mul!(expected, pf.action.diracoperator', noise)
+        Nf == 4 && clear_fermion!(expected, false)
+    end
     @test bridge_buffer(to_bridge(pf.pseudofermion)) ≈ bridge_buffer(to_bridge(expected)) rtol=1e-12
     w = md_action_workspace(action, U)
     wr = md_action_workspace(pf, U)
     potential = md_potential(action, U, w)
     @test potential ≈ md_potential(pf, U, wr) rtol=1e-10
     if Nf == 4
-        rooted = FermiAction(pf.action.diracoperator, Dict("Nf" => 2))
-        unsupported = PseudofermionMDAction(rooted, similar(noise))
-        @test_throws ArgumentError BridgePseudofermionMDAction(unsupported, links, s)
         # The physical even-site projection is independent of solver preconditioning.
         configs = bridge_solvers(ctx; fermion=:Staggered)
         preconditioner = any(c -> c.preconditioner === :EvenOdd, configs) ? :EvenOdd : :none
@@ -86,5 +87,8 @@ end
     ctx = BridgeContext(only(ARGS), system.U)
     compare_staggered(ctx, system, 4)
     compare_staggered(ctx, staggered_system(4; Nf=8), 8)
+    for Nf in (1, 2)
+        compare_staggered(ctx, staggered_system(4; Nf), Nf)
+    end
     close(ctx)
 end

@@ -108,6 +108,22 @@ int bridge_apply_native(BridgeSolver *solver, BridgeFermion *out, const BridgeFe
 int bridge_solve_native(BridgeSolver *solver, BridgeFermion *out, const BridgeFermion *source,
                         double *relative_residual, int *nconv);
 
+/* Collective. Preserve the gauge and algorithms. A successful call may
+   replace *solver. On invalid settings the original remains usable. */
+int bridge_solver_set_parameters(BridgeSolver **solver, double kappa_or_mass,
+                                 double csw, const int boundary[4],
+                                 int max_iterations, double relative_tolerance);
+
+/* Full staggered D^dag D, solver method CG. Evaluate c + sum a[i]/(A+b[i])
+   on source, or return the weighted fermion force in standard Field_G order
+   when force=1. Shifts b must be positive and ascending. All ranks supply
+   identical coefficients. The residual is the maximum true relative residual.
+   WARNING: Bridge++ 2.1.3 multishift CG exits on exhaustion on all backends. */
+int bridge_staggered_rational(BridgeSolver *solver, double *out, size_t out_bytes,
+                              const double *source, int force, int n, double c,
+                              const double *a, const double *b,
+                              double *relative_residual, int *nconv);
+
 int bridge_solver_destroy(BridgeSolver *solver);
 
 #ifdef __cplusplus

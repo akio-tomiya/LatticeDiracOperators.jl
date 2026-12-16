@@ -3,7 +3,7 @@
 LatticeDiracOperators.jl 1.1.10 uses Gaugefields.jl 1.1.18 or later in the
 v1 series. Gaugefields owns the runtime and gauge fields. LatticeDiracOperators
 adds Wilson, Wilson-Clover and staggered spinors and operators. HMC supports
-two Wilson or Wilson-Clover flavors and four or eight one-link staggered flavors.
+two Wilson or Wilson-Clover flavors and one, two, four or eight one-link staggered flavors.
 
 | Task | Julia entry point | Native library |
 | --- | --- | --- |
@@ -25,6 +25,8 @@ library `libbridge_c.so` only provides gauge storage and runtime operations.
 > iterations without converging. The Julia or C process exits immediately.
 > An MPI launcher may then terminate the entire job. This applies to HMC
 > as well. Julia cannot catch this exit or return a convergence flag.
+> Multishift CG used by RHMC has this behavior on **all** backends,
+> including QXS and OpenACC.
 > Test `maxiter` and `tolerance` on representative inputs in a separate
 > process before starting a long run. Save checkpoints between trajectories.
 
@@ -242,6 +244,56 @@ The same `solve_DinvX!(y, D' * D, b)` call applies. With `:CG`, solving
 against D or D† alone raises an error. Multiplication still follows the
 operator passed to `mul!`.
 
+### Update parameters and apply rational functions
+
+Rebuild the combined wrapper to expose the new C functions. With `U`, `lib`
+and the staggered source `b` from the preceding example, run
+
+```julia
+import LatticeDiracOperators.Rhmc: RHMC
+ctx = BridgeContext(lib, U)
+D = BridgeDiracOperator(U, ctx; fermion=:Staggered, mass=0.7, solver=:CG)
+set_solver_parameters!(D; maxiter=2000, tolerance=1e-12)
+r = RHMC(1//8; n=15, lambda_low=0.0004, lambda_high=64)
+y = similar(b)
+for m in (0.7, 0.5, 0.3)
+    set_parameters!(D; mass=m)
+    result = apply_rational!(y, D, b, r)
+    @show m result.residual
+end
+close(D)
+close(ctx)
+```
+
+`apply_rational!` evaluates R(D†D)b on a full staggered field. Set
+`inverse=true` for the opposite exponent. Each call uses one upstream
+multishift CG solve. The result reports the maximum true relative residual
+over all shifts and the raw Bridge++ count. In 2.1.3 this count starts at
+zero for the first iteration. A zero right-hand side returns a zero field.
+
+Both setters accept a `BridgeSolver` or a `BridgeDiracOperator`. Use
+`set_parameters!(D; kappa=0.11)` for Wilson and
+`set_parameters!(D; kappa=0.11, csw=1.24)` for Clover. Pass four signs
+with `boundary=(1,1,1,-1)`. Update every rank with identical values.
+A mass-only update without even-odd preconditioning reuses the staggered
+operator and shift workspaces. Other changes rebuild dependent native
+objects using the current gauge copy and preserve the method and
+preconditioner. Reacquire borrowed C handles after a change.
+Change physical parameters only between trajectories, update the Julia
+operator as well, and refresh the pseudofermion before use. For example,
+with a staggered action `fermion` and matching fields, change the mass
+between trajectories with
+
+```julia
+set_parameters!(fermion.pf.action.diracoperator; mass=0.5)
+set_parameters!(fermion.solver; mass=0.5)
+refresh_pseudofermion!(fermion, U, noise; seed=UInt64(23), sweep=2)
+```
+
+A change to the physical parameters or the rational approximation
+invalidates the previous sample. Changing only the stopping tolerance
+does not require another refresh.
+
 ## Reuse native fields
 
 The lower-level interface accepts a pair of standard spinors or two
@@ -339,7 +391,9 @@ the original tolerance.
 
 - **Standard CPU** — Bridge++ 2.1.3 prints `not converged` and exits on
   iteration exhaustion. Neither `solve!` nor `solve_DinvX!` returns.
-- **QXS and OpenACC** — the wrapper requests return on exhaustion from
+- **Multishift CG on all backends** — Bridge++ 2.1.3 exits on exhaustion.
+  This applies to `apply_rational!` and rooted RHMC.
+- **Other QXS and OpenACC solves** — the wrapper requests return on exhaustion from
   Bridge++ `ASolver`. If the full residual exceeds the tolerance or is
   nonfinite, `solve!` reports `converged=false`. Discard the solution.
   For example, packed BiCGStab can break down on the identity operator.
@@ -424,6 +478,8 @@ It uses mass 0.7, β = 5.5, antiperiodic temporal fermion boundaries and
 the same Sexton–Weingarten settings as the Wilson example.
 
 ```sh
+mpirun -n 2 julia examples/bridgepp/staggered_hmc.jl "$lib" 12 3 1
+mpirun -n 2 julia examples/bridgepp/staggered_hmc.jl "$lib" 12 3 2
 mpirun -n 2 julia examples/bridgepp/staggered_hmc.jl "$lib" 12 3 4
 mpirun -n 2 julia examples/bridgepp/staggered_hmc.jl "$lib" 12 3 8
 ```
@@ -432,8 +488,31 @@ All four global extents must be even. For four flavors, Bridge++ forms
 ϕ = (1 + ε) D†η / 2, where ε is +1 on even sites and −1 on odd sites.
 For eight flavors it uses ϕ = D†η on all sites. The choice of sites sets
 the flavor count independently of solver preconditioning. Both examples
-use direct CG on the full D†D system. Rooted RHMC, HISQ and smearing are
-outside this interface.
+use direct CG on the full D†D system. HISQ and smearing remain outside
+the Bridge++ interface.
+
+For one or two flavors, choose `solver=:CG`. RHMC uses the full lattice.
+With A = D†D, the default coefficient tables from LDO give
+
+| Stage | Expression | Exponent p of R(A) ≈ Aᵖ | Poles |
+| --- | --- | --- | --- |
+| Refresh | ϕ = R(A)η | Nf/16 | 15 |
+| Acceptance | ‖R(A)ϕ‖² | −Nf/16 | 15 |
+| MD force | derivative of ϕ†R(A)ϕ | −Nf/8 | 10 |
+
+The wrapper passes shifts to `Shiftsolver_CG` or `AShiftsolver_CG` directly.
+It combines the native solutions using Bridge++ vector operations. For the
+force, it converts each solution to standard storage and sums the weighted
+`Force_F_Staggered` outputs on the host. No Bridge++ coefficient files are
+required. QXS uses the upstream shift solver template header.
+
+The default interval [0.0004, 64] must cover the spectrum of A. A small
+solver residual alone cannot bound the rational approximation error.
+For light masses check the spectral bounds. Before refreshing a rooted
+action, optionally call
+`set_rational_parameters!(fermion; action_order=16, md_order=12, lambda_low=1e-5, lambda_high=64, precision=60)`.
+The orders count poles. Custom intervals use AlgRemez. Omitted settings
+are retained. Refresh before the next potential or force evaluation.
 
 With a LatticeMatrices gauge configuration `U` and an open `ctx`, prepare
 the action as follows. Use the same mass and boundary signs in both operators.
@@ -442,7 +521,7 @@ the action as follows. Use the same mass and boundary signs in both operators.
 noise = Initialize_pseudofermion_fields(U[1], "staggered")
 mass = 0.7
 D = Dirac_operator(U, noise, Dict("Dirac_operator" => "staggered", "mass" => mass))
-pf = PseudofermionMDAction(FermiAction(D, Dict("Nf" => 4)), similar(noise))
+pf = PseudofermionMDAction(FermiAction(D, Dict("Nf" => 2)), similar(noise))
 links = to_bridge_native(U, ctx)
 solver = BridgeSolver(links; fermion=:Staggered, mass, solver=:CG, tolerance=1e-12)
 ```
@@ -469,7 +548,7 @@ Julia draws the noise η, computes the gauge action, integrates the trajectory
 and performs the Metropolis step. Close `solver`, `links` and `ctx` in that
 order after the last trajectory. Bridge++ forms ϕ from the noise as described
 above, using D†η for Wilson and Wilson-Clover. Each potential or
-force evaluation uploads the current links. With direct CG, Bridge++ solves
+force evaluation uploads the current links. For unrooted HMC with direct CG, Bridge++ solves
 D†D x = ϕ and Julia evaluates Re(ϕ†x). With a solver for D, the potential is
 ‖y‖² for D†y = ϕ, and the force also requires D x = y.
 
@@ -478,7 +557,7 @@ Bridge++ evaluates the force from x with `Force_F_Wilson_Nf2`,
 performs the inversions. The Julia interface scales the projected force by
 one half to match the Gaugefields momentum convention. A failed residual
 check stops the trajectory.
-The [CPU exit behavior](#what-happens-at-the-iteration-limit) also applies
+The [iteration limit warning](#what-happens-at-the-iteration-limit) also applies
 to every inversion during a trajectory.
 `solves` and `max_residual` track successful inversions since refresh or reset.
 
