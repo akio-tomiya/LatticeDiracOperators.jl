@@ -16,6 +16,8 @@ using Test
 
     project_directory = dirname(Base.active_project())
     test_files = [
+        "bridge_fermions.jl",
+        "operator_parameters.jl",
         "public_api.jl",
         "rhmc_tables.jl",
         "rhmc_backends.jl",

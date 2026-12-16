@@ -140,7 +140,7 @@ end
 
 
 
-function Base.similar(x::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG}) where {NC,NX,NY,NZ,NT,T,AT,NDW,NG}
+function Base.similar(x::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG}; boundarycondition=x.f.phases) where {NC,NX,NY,NZ,NT,T,AT,NDW,NG}
 
     return WilsonFermion_4D_MPILattice(
         NC,
@@ -150,7 +150,7 @@ function Base.similar(x::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG}
         NT;
         NDW,
         singleprecision=x.singleprecision,
-        boundarycondition=x.f.phases,
+        boundarycondition,
         PEs=get_PEs(x.f),
         comm=x.f.comm)
 end

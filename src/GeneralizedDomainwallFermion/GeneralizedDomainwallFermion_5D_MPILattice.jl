@@ -187,6 +187,13 @@ by this operation.
 function Renew(D::D5DW_GeneralizedDomainwall_operator_MPILattice{Dim,TU,F,TD,R},
     bs::AbstractVector, cs::AbstractVector; as::AbstractVector=D.as,
 ) where {Dim,TU,F,TD,R}
+    return _renew_wall(D, D.mass, D.M, as, bs, cs, D.eps_CG, D.MaxCGstep)
+end
+
+function _renew_wall(D::D5DW_GeneralizedDomainwall_operator_MPILattice{Dim,TU,F,TD,R},
+                     mass, M, as, bs, cs, eps, maxiter) where {Dim,TU,F,TD,R}
+    mass, M = R(mass), R(M)
+    isfinite(mass) && isfinite(M) || throw(ArgumentError("mass and M must be finite"))
     for (name, coefficients) in (("as", as), ("bs", bs), ("cs", cs))
         length(coefficients) == D.L5 || throw(DimensionMismatch(
             "$name must have length L5=$(D.L5)"))
@@ -196,11 +203,11 @@ function Renew(D::D5DW_GeneralizedDomainwall_operator_MPILattice{Dim,TU,F,TD,R},
     all(isfinite, a) && all(isfinite, b) && all(isfinite, c) ||
         throw(ArgumentError("coefficients must remain finite after conversion to $R"))
     operator = D5DW_GeneralizedDomainwallOperator5D(
-        [link.U for link in D.U], D.L5, D.mass, D.M, a, b, c)
+        [link.U for link in D.U], D.L5, mass, M, a, b, c)
     cache = if D.use_eo
         field, token = get_temp(D._temporary_fermi)
         try
-            _generalized_eo_cache(field, D.mass, D.M, a, b, c)
+            _generalized_eo_cache(field, mass, M, a, b, c)
         finally
             unused!(D._temporary_fermi, token)
         end
@@ -210,9 +217,9 @@ function Renew(D::D5DW_GeneralizedDomainwall_operator_MPILattice{Dim,TU,F,TD,R},
     return D5DW_GeneralizedDomainwall_operator_MPILattice{
         Dim,TU,F,typeof(operator),R,typeof(a),typeof(cache),
     }(
-        D.U, operator, D.mass, D._temporary_fermi, D.L5,
-        D.eps_CG, D.MaxCGstep, D.verbose_level, D.method_CG, D.verbose_print,
-        D._temporary_fermion_forCG, D.boundarycondition, D.M, a, b, c,
+        D.U, operator, mass, D._temporary_fermi, D.L5,
+        eps, maxiter, D.verbose_level, D.method_CG, D.verbose_print,
+        D._temporary_fermion_forCG, D.boundarycondition, M, a, b, c,
         D.use_eo, cache)
 end
 

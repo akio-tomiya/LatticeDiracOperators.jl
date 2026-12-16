@@ -566,3 +566,5 @@ function substitute_fermion!(
     end
 
 end
+substitute_fermion!(x::WilsonFermion_4D_accelerator{NC,T,N,:cuda},
+    b::WilsonFermion_4D_Bridge{NC}) where {NC,T<:CUDA.CuArray,N} = _blocked_spinor!(b, x, false)

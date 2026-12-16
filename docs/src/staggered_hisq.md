@@ -76,6 +76,13 @@ operators for concurrent actions.
 direct paths for `Nf=4` and `Nf=8` avoid rational approximation; other counts
 use RHMC coefficients.
 
+The optional [`BridgePseudofermionMDAction`](@ref) supports unsmeared
+one-link staggered HMC with even global extents. For `Nf=4` it projects
+D†η onto even sites. For `Nf=8` it uses the full field. Use
+`BridgeSolver(links; fermion=:Staggered, mass=D.mass, solver=:CG)` to
+solve D†D directly. Bridge++ evaluates the staggered force on the host.
+The Bridge++ interface does not provide rooted RHMC or HISQ.
+
 `naik_epsilon` belongs to a quark species. A physical rooted `2+1` or `2+1+1`
 setup should compose separate light, strange, and optional charm action terms
 rather than treating one example action as a complete ensemble definition.

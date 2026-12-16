@@ -1,5 +1,45 @@
 # Changes
 
+## v1.1.10
+
+- Add Bridge++ Shamir, Möbius and generalized domain-wall solves, physical
+  propagators and two-flavor HMC with optional link smearing. Support
+  [layer coefficient updates](optional/bridgepp-c/bridge.md#update-generalized-domain-wall-coefficients)
+  at fixed L5.
+- Add Bridge++ overlap solves, sign evaluation and low-mode projection.
+- Require Gaugefields.jl v1.1.18 or later in the v1 series. Add an optional
+  combined gauge and fermion wrapper for unmodified Bridge++ builds.
+- Add standard Wilson and staggered spinors and conversions between Julia
+  and native CPU, QXS and NVIDIA OpenACC fields.
+- Call Bridge++ solvers for Wilson, Wilson-Clover and staggered fields with even-odd
+  preconditioning and full-system residual checks. Standard CPU solvers in
+  Bridge++ 2.1.3 terminate the process on iteration exhaustion.
+- Add `BridgeDiracOperator` for D, D†, D†D, direct CG on D†D and multiple sources.
+- Support `"backend" => :BridgePP` in `Dirac_operator` and `DdagD_operator`,
+  independent link updates with `D(U)` and the standard `FermiAction` and
+  `PseudofermionMDAction` constructors.
+- Add seeded Gaussian noise, global inner products and vector operations
+  on standard and native spinors, plus native adjoint and normal solves.
+- Add `BridgePseudofermionMDAction` for two-flavor Wilson and Wilson-Clover
+  HMC and four- or eight-flavor one-link staggered HMC with Bridge++ forces.
+- Add one- and two-flavor staggered RHMC using Bridge++ multishift CG,
+  configurable rational coefficients and per-shift Bridge++ forces. Multishift
+  CG in Bridge++ 2.1.3 terminates the process on exhaustion on all backends.
+- Add optional direct CUDA/OpenACC spinor transfers and a JACC force
+  for one- and two-flavor staggered RHMC. Rebuild the combined wrapper
+  to use the new C entry points.
+- Support stout, HEX, nHYP and polar APE/HYP in Bridge++ HMC and RHMC
+  via Gaugefields link pullbacks. Expose unprojected Bridge++ derivatives
+  and implement `calc_UdSfdU!` for Bridge++ actions.
+- Preserve the U(3) phase of nHYP links in OpenACC Wilson and Clover
+  kernels. GPU wrapper builds need the [matching kernel headers](optional/bridgepp-c/README.md#openacc-wilson-and-clover-links).
+- Add `set_parameters!` and `set_solver_parameters!` to standard Julia
+  operators and Bridge++ wrappers. Add `apply_rational!` and
+  `set_rational_parameters!` for the Bridge++ staggered path.
+- Add a [Bridge++ guide](optional/bridgepp-c/bridge.md),
+  [examples](examples/bridgepp/), [integration tests](test/bridgepp/)
+  and [benchmarks](benchmark/bridgepp/). Native tests remain opt-in.
+
 ## v1.1.9
 
 - Seed shifted BiCG with a requested shifted system, avoiding unstable unshifted seed recurrences in Wilson Sakurai–Sugiura contour solves.

@@ -145,7 +145,7 @@ communicator and uses bulk host transfers for GPU fields.
 convert_to_normalvector(field::StaggeredFermion_4D_MPILattice) =
     convert_to_normalvector(GeneralFermion(field.f))
 
-function Base.similar(x::StaggeredFermion_4D_MPILattice)
+function Base.similar(x::StaggeredFermion_4D_MPILattice; boundarycondition=x.f.phases)
     return StaggeredFermion_4D_MPILattice(
         x.NC,
         x.NX,
@@ -155,7 +155,7 @@ function Base.similar(x::StaggeredFermion_4D_MPILattice)
         NDW=x.NDW,
         singleprecision=x.singleprecision,
         elementtype=eltype(x.f.A),
-        boundarycondition=x.f.phases,
+        boundarycondition,
         PEs=get_PEs(x.f),
         comm=x.f.comm,
     )

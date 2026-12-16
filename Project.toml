@@ -1,7 +1,7 @@
 name = "LatticeDiracOperators"
 uuid = "019239df-b0e3-486e-8e4c-d1c29ee5d6b9"
 authors = ["Akio Tomiya, Yuki Nagai <cometscome@gmail.com> and contributors"]
-version = "1.1.9"
+version = "1.1.10"
 
 [deps]
 AlgRemez_jll = "acb6dc63-88f0-54c7-a126-ccdc963b8b3f"
@@ -18,16 +18,19 @@ StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 Wilsonloop = "f3c8d4fe-2f22-401d-8228-e6a01d7a1d02"
 
 [weakdeps]
+CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 MPI = "da04e1cc-30fd-572f-bb4f-1f8673147195"
 
 [extensions]
+LatticeDiracOperatorsCUDAExt = "CUDA"
 LatticeDiracOperatorsEnzymeExt = "Enzyme"
 LatticeDiracOperatorsMPIExt = "MPI"
 
 [compat]
+CUDA = "5, 6"
 Enzyme = "0.13"
-Gaugefields = "1.1.5"
+Gaugefields = "1.1.18"
 JACC = "0.6,1.0"
 JLD2 = "0.4,0.5"
 LatticeMatrices = "1.2.5"

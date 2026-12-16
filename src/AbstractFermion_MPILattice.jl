@@ -39,7 +39,7 @@ function Initialize_pseudofermion_fields(
     if Dim == 4
         if Dirac_operator == "staggered"
             x = Initialize_StaggeredFermion(u; nowing, kwargs...)
-        elseif Dirac_operator == "Wilson"
+        elseif Dirac_operator in ("Wilson", "Overlap")
             x = Initialize_WilsonFermion(u; nowing, kwargs...)
         elseif Dirac_operator == "Domainwall"
             #@warn "Domainwall fermion is not well tested!!"

@@ -9,8 +9,13 @@ The v1 standard path is:
   `LatticeMatrices.WilsonDiracCloverOperator4D`.
 - `WilsonFermion_4D.jl`: common four-dimensional Wilson interfaces.
 
-Implementations outside this path are kept in `deprecated/` and are still
-included for public Julia API compatibility.
+The optional [Bridge++ interface](../../optional/bridgepp-c/bridge.md)
+uses `WilsonFermion_4D_Bridge.jl` for standard spinor storage.
+[Julia bindings](../BridgePP/) manage native fields, solvers and the
+Wilson MD action. The [C interface](../../optional/bridgepp-c/include/bridge_fermion_c.h)
+shares one runtime with Gaugefields.jl.
+
+Older implementations remain in `deprecated/` for public API compatibility.
 
 ## Wilson--clover
 

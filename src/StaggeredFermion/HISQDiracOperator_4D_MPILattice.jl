@@ -8,7 +8,7 @@ LDO wrapper for the LatticeMatrices HISQ operator.  The fermion field remains
 `StaggeredFermion_4D_MPILattice`; `cache` owns the derived Fat7,
 reunitarized, corrected-fat, and Naik links built from the thin gauge links.
 """
-struct HISQ_Dirac_operator_MPILattice{
+mutable struct HISQ_Dirac_operator_MPILattice{
     Dim,T,fermion,TC,BC
 } <: Staggered_Dirac_operators{Dim}
     U::Array{T,1}

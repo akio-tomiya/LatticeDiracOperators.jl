@@ -186,3 +186,60 @@ For replicated random vectors, callbacks can call
 All ranks must participate in the eigensystem call. See the
 [eigensystem guide](generalfermion.md#global-vectors-and-eigensystems) for
 solver tolerances, contour coordinates, and host memory requirements.
+
+## Optional Bridge++ integration
+
+!!! warning "Standard CPU solver failure terminates the process"
+    Bridge++ 2.1.3 calls `exit(EXIT_FAILURE)` if a standard CPU solve
+    exhausts its iterations without converging. Julia cannot catch this
+    exit. An MPI job may also terminate. Test the iteration limit and
+    tolerance in a separate process before starting a long run.
+
+Gaugefields.jl v1.1.18 provides the runtime and gauge storage.
+LatticeDiracOperators.jl adds fermion fields and solvers. Wilson,
+Wilson-Clover and overlap share the four-dimensional Wilson spinor format.
+Standard spinors use a halo-free host buffer. Conversion works without
+a Bridge++ installation.
+
+```julia
+b = to_bridge(source)
+raw = bridge_buffer(b)             # color, spin, x, y, z, t
+destination = similar(source)
+substitute_fermion!(destination, b)
+```
+
+For native solves, build the combined library once with
+`LatticeDiracOperators.build_bridge_wrapper(bridge)`. Supply the directory
+returned by `Gaugefields.build_bridge(source_dir)` or an existing compatible
+Bridge++ build. Use the returned path to `libbridge_ldo.so` for every field
+in the session. The standalone `libbridge_c.so` supports gauge fields only.
+
+Given a configuration `U`, a matching Julia Wilson spinor `source` and
+the explicit library path `lib`, solve a Wilson-Clover system as follows.
+
+```julia
+using Gaugefields, LatticeDiracOperators
+
+ctx = BridgeContext(lib, U)
+D = BridgeDiracOperator(U, ctx; fermion=:Clover, kappa=0.08, csw=1.2)
+x = similar(source)
+result = solve_DinvX!(x, D, source)
+close(D)
+close(ctx)
+@show result.residual
+```
+
+Use `bridge_solvers(ctx; fermion=:Clover)` while the context is open to
+query the available solvers. After a gauge update, call `set_gauge!(D, U)`
+before applying or solving with D, its adjoint or the normal operator.
+
+For a direct CG solve, construct D with `solver=:CG` and call
+`solve_DinvX!(x, D' * D, source)`. Query this system with
+`bridge_solvers(ctx; fermion=:Clover, system=:DdagD)`.
+Staggered spinors use `fermion=:Staggered` and `mass` in place of `kappa`.
+For unsmeared two-flavor Wilson and Wilson-Clover HMC, Bridge++ computes
+both the pseudofermion source and the fermion force.
+
+The installed guide is at
+`joinpath(pkgdir(LatticeDiracOperators), "optional", "bridgepp-c", "bridge.md")`.
+It covers build options, MPI and GPU setup, residual checks and HMC.

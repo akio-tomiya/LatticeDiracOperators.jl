@@ -1,6 +1,6 @@
 import LatticeMatrices: StaggeredDiracOperator4D
 
-struct Staggered_Dirac_operator_MPILattice{
+mutable struct Staggered_Dirac_operator_MPILattice{
     Dim,T,fermion,TD,BC
 } <: Staggered_Dirac_operators{Dim}
     U::Array{T,1}

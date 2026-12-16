@@ -64,6 +64,8 @@ GPUs, MPI, and multi-GPU execution use the same public operator API; JACC and
 
 - [Wilson and Wilson--clover](wilson.md) describes the Wilson-family wrappers
   and the analytic clover force.
+- [Optional Bridge++ integration](wilson.md#Optional-Bridge-integration)
+  covers standard spinor storage, native solvers and library selection.
 - [Staggered and HISQ](staggered_hisq.md) covers both staggered operators and
   the analytic HISQ pullback.
 - [Domain-wall fermions](domainwall.md) covers Shamir, Möbius, generalized

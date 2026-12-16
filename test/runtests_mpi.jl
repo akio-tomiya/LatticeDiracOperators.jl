@@ -13,6 +13,8 @@ using Test
     end
 
     test_files = [
+        "bridge_fermions.jl",
+        "operator_parameters.jl",
         "rhmc_tables.jl",
         "rhmc_backends.jl",
         "shiftedcg.jl",

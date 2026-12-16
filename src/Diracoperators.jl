@@ -135,6 +135,7 @@ end
 include("./AbstractFermions.jl")
 include("./StaggeredFermion/StaggeredFermion.jl")
 include("./WilsonFermion/WilsonFermion.jl")
+include("./StaggeredFermion/StaggeredFermion_4D_Bridge.jl")
 include("./DomainwallFermion/DomainwallFermion.jl")
 include("./MobiusDomainwallFermion/MobiusDomainwallFermion.jl")
 include("./GeneralizedDomainwallFermion/GeneralizedDomainwallFermion.jl")
@@ -146,7 +147,10 @@ include("./Z4Noise.jl")
 
 
 include("./action/FermiAction.jl")
+include("operator_parameters.jl")
 
+
+function _bridge_dirac_operator end
 
 """
     Dirac_operator(U, field, parameters)
@@ -165,6 +169,7 @@ function Dirac_operator(
     x,
     parameters,
 ) where {NC,Dim}
+    get(parameters, "backend", nothing) === :BridgePP && return _bridge_dirac_operator(U, x, parameters)
     @assert haskey(parameters, "Dirac_operator") "parameters should have Dirac_operator keyword!"
     if parameters["Dirac_operator"] == "staggered"
         Staggered_Dirac_operator(U, x, parameters)
@@ -234,6 +239,7 @@ function DdagD_operator(
     x,
     parameters,
 ) where {NC,Dim}
+    get(parameters, "backend", nothing) === :BridgePP && return _bridge_dirac_operator(U, x, parameters; normal=true)
     @assert haskey(parameters, "Dirac_operator") "parameters should have Dirac_operator keyword!"
     if parameters["Dirac_operator"] in ("staggered", "HISQ", "hisq")
         DdagD_Staggered_operator(Dirac_operator(U, x, parameters))

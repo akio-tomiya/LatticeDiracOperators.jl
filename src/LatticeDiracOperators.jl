@@ -1,4 +1,5 @@
 module LatticeDiracOperators
+import LinearAlgebra
 using Wilsonloop
 using Gaugefields
 using Requires
@@ -37,6 +38,8 @@ export Enzyme_derivative!
 
 
 include("Diracoperators.jl")
+import .Dirac_operators: set_parameters!, set_solver_parameters!
+export set_parameters!, set_solver_parameters!
 include("./SakuraiSugiura/SSmodule.jl")
 
 
@@ -47,6 +50,7 @@ import .Dirac_operators:
     Initialize_WilsonFermion,
     Initialize_4DWilsonFermion,
     WilsonFermion_4D_MPILattice,
+    WilsonFermion_4D_Bridge, StaggeredFermion_4D_Bridge, bridge_fermion, bridge_buffer, to_bridge, from_bridge,
     StaggeredFermion_4D_MPILattice,
     DdagD_operator,
     solve_DinvX!,
@@ -108,6 +112,16 @@ include("./action/NHYPSmearedFermiAction.jl")
 
 export GeneralFermion, DdagDgeneral
 export WilsonFermion_4D_MPILattice, StaggeredFermion_4D_MPILattice
+export WilsonFermion_4D_Bridge, StaggeredFermion_4D_Bridge, bridge_fermion, bridge_buffer, to_bridge, from_bridge
+export BridgeContext, BridgeNativeGaugefield, BridgeNativeFermion, to_bridge_native, bridge_handle, copy_bridge!
+include("BridgePP/build.jl")
+include("BridgePP/capi.jl")
+include("BridgePP/wallfields.jl")
+include("BridgePP/fermionfields.jl")
+include("BridgePP/transfer.jl")
+include("BridgePP/solvers.jl")
+include("BridgePP/operators.jl")
+include("BridgePP/chiral.jl")
 export DomainwallFermion_5D_MPILattice,
     MobiusDomainwallFermion_5D_MPILattice
 export import_domainwall_physical_source!, solve_domainwall_physical_propagator!
@@ -154,7 +168,11 @@ export NHYPSmearedFermiAction, refresh_nhyp_pseudofermions!
 export SmearedFermiAction, refresh_smeared_pseudofermions!
 
 include("PseudofermionMDAction.jl")
+include("BridgePP/rational.jl")
+include("BridgePP/actions.jl")
+include("BridgePP/smearing.jl")
+include("BridgePP/pseudofermion.jl")
 
-export PseudofermionMDAction, refresh_pseudofermion!, reset_trajectory_state!
+export PseudofermionMDAction, BridgePseudofermionMDAction, refresh_pseudofermion!, reset_trajectory_state!
 
 end

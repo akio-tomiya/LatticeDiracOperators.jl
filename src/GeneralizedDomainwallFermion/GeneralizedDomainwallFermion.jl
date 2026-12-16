@@ -157,7 +157,7 @@ end
 
 
 
-struct GeneralizedDomainwall_Dirac_operator{Dim,T,fermion,wilsonfermion} <:
+mutable struct GeneralizedDomainwall_Dirac_operator{Dim,T,fermion,wilsonfermion} <:
        Dirac_operator{Dim} where {T<:AbstractGaugefields}
     U::Array{T,1}
     D5DW::AbstractD5DWGeneralizedDomainwallOperator{Dim}

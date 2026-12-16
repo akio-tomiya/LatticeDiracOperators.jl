@@ -1,5 +1,5 @@
 import LatticeMatrices: WilsonDiracOperator4D, WilsonDiracOperator4D_Donly
-struct Wilson_Dirac_operator_improved{Dim,T,fermion,TD} <:
+mutable struct Wilson_Dirac_operator_improved{Dim,T,fermion,TD} <:
        Wilson_Dirac_operators{Dim} where {T<:AbstractGaugefields}
     U::Array{T,1}
     D::TD
