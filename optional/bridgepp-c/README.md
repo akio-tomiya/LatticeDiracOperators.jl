@@ -202,12 +202,13 @@ julia ../../examples/bridgepp/wilson_solver.jl "$lib"
 julia ../../test/bridgepp/test_clover.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_clover.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_normal.jl "$lib"
+mpirun -n 2 julia ../../test/bridgepp/test_staggered_hmc.jl "$lib"
 ```
 
 The Clover check compares Wilson and Wilson-Clover multiplication and
 inversion with the Julia operators for each available solver combination.
 See the [test matrix](../../test/bridgepp/) for adjoints, multiple sources
-and Wilson and Wilson-Clover HMC.
+and HMC with Wilson, Wilson-Clover and one-link staggered fermions.
 
 ## Layout, lifetime and solver behavior
 
@@ -232,7 +233,11 @@ and Wilson and Wilson-Clover HMC.
 - `bridge_apply`, `bridge_apply_adjoint` and `bridge_apply_normal` apply
   D, D† and D†D. With `BRIDGE_CG`, `bridge_solve` and `bridge_solve_native`
   solve D†D. `bridge_fermion_force` takes the solution of D†D x = ϕ and
-  outputs the two-flavor Wilson or Clover force in Bridge++ normalization.
+  outputs the Wilson, Clover or staggered force in Bridge++ normalization.
+  For staggered HMC, use `bridge_staggered_even_adjoint` to form ϕ from
+  Gaussian noise for four flavors and `bridge_apply_adjoint` for eight.
+  Both paths use full-volume buffers with six doubles per site and require
+  even global lattice extents.
 - Standard CPU solves call the Bridge++ `Solver` classes directly. The
   wrapper passes the iteration limit and squared tolerance to Bridge++.
   It checks the full residual when the solver returns.

@@ -3,6 +3,7 @@ BRIDGE_FERMION_1 {
     bridge_fermion_abi_version;
     bridge_fermion_create;
     bridge_staggered_create;
+    bridge_staggered_even_adjoint;
     bridge_apply_adjoint;
     bridge_apply_normal;
     bridge_fermion_force;

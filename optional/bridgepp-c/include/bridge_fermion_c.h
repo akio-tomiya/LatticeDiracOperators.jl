@@ -50,7 +50,10 @@ int bridge_apply(BridgeSolver *solver, double *out, const double *source);
 /* Apply the adjoint or normal operator using the same Field_F layout. */
 int bridge_apply_adjoint(BridgeSolver *solver, double *out, const double *source);
 int bridge_apply_normal(BridgeSolver *solver, double *out, const double *source);
-/* Two-flavor Wilson or Clover force from x = (D^dag D)^-1 phi.
+/* Four-flavor staggered source P_even D^dag eta. Requires even global extents. */
+int bridge_staggered_even_adjoint(BridgeSolver *solver, double *out, const double *eta);
+/* Fermion force from x = (D^dag D)^-1 phi. Staggered requires even global extents
+   and uses an even source for Nf=4 or a full source for Nf=8.
    The output uses the standard Field_G order. */
 int bridge_fermion_force(BridgeSolver *solver, double *out, size_t bytes, const double *x);
 /* Both bridge_solve and bridge_solve_native call Bridge++ directly.

@@ -55,6 +55,7 @@ julia ../../test/bridgepp/test_clover.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_clover.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_normal.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_hmc.jl "$lib"
+mpirun -n 2 julia ../../test/bridgepp/test_staggered_hmc.jl "$lib"
 ```
 
 Report the absolute library path for `BridgeContext(lib, U)`, backend,

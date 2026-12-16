@@ -15,12 +15,14 @@ julia test_julia.jl "$lib"
 julia test_clover.jl "$lib"
 julia test_operators.jl "$lib"
 julia test_hmc.jl "$lib"
+julia test_staggered_hmc.jl "$lib"
 julia test_normal.jl "$lib"
 mpirun -n 2 julia test_julia_wilson.jl "$lib"
 mpirun -n 2 julia test_julia.jl "$lib"
 mpirun -n 2 julia test_clover.jl "$lib"
 mpirun -n 2 julia test_operators.jl "$lib"
 mpirun -n 2 julia test_hmc.jl "$lib"
+mpirun -n 2 julia test_staggered_hmc.jl "$lib"
 mpirun -n 2 julia test_normal.jl "$lib"
 ```
 
@@ -53,6 +55,10 @@ fields and checks staggered D and D† solves with and without even-odd
 preconditioning. On packed backends this test deliberately stops CG
 after one iteration and checks the returned status and iteration count.
 The corresponding `not converged` messages are expected.
+
+The staggered HMC test checks both four and eight flavors. It compares
+the source, potential, projected force, Hamiltonian change and updated links
+against Julia on the same hot gauge and tests reversibility.
 
 The short Wilson and Wilson-Clover HMC test compares initial energies, energy changes, links
 and reversibility on a 4⁴ lattice. It also checks incompatible operators,

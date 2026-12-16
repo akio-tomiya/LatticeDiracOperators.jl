@@ -2,8 +2,8 @@
 
 LatticeDiracOperators.jl 1.1.10 uses Gaugefields.jl 1.1.18 or later in the
 v1 series. Gaugefields owns the runtime and gauge fields. LatticeDiracOperators
-adds Wilson, Wilson-Clover and staggered spinors and operators. The
-two-flavor HMC interface supports Wilson and Wilson-Clover.
+adds Wilson, Wilson-Clover and staggered spinors and operators. HMC supports
+two Wilson or Wilson-Clover flavors and four or eight one-link staggered flavors.
 
 | Task | Julia entry point | Native library |
 | --- | --- | --- |
@@ -11,7 +11,7 @@ two-flavor HMC interface supports Wilson and Wilson-Clover.
 | Apply or invert D, D† or D†D on Julia fields | [`BridgeDiracOperator`](#solve-on-julia-fields) | `libbridge_ldo.so` |
 | Reuse native allocations and inspect convergence | [`BridgeSolver`](#reuse-native-fields) | `libbridge_ldo.so` |
 | Solve D†D directly with CG | [`solver=:CG`](#staggered-fields-and-direct-cg) | `libbridge_ldo.so` |
-| Compute inversions and fermion forces in molecular dynamics | [`BridgePseudofermionMDAction`](#two-flavor-wilson-and-wilson-clover-hmc) | `libbridge_ldo.so` |
+| Compute inversions and fermion forces in molecular dynamics | [`BridgePseudofermionMDAction`](#hmc) | `libbridge_ldo.so` |
 
 Package installation and the default tests require no Bridge++ build.
 Native operations use four-dimensional SU(3) fields. The combined library
@@ -356,6 +356,17 @@ identical solver options. Close all handles before closing the context.
 Use one initialization cycle per process. MPI.jl retains finalization
 responsibility when it initializes MPI.
 
+The HMC examples set the MPI.jl defaults below before loading MPI and JACC,
+preserving existing settings. Julia uses SIGSEGV for thread synchronization.
+If UCX initializes earlier, export these settings before starting the launcher.
+
+```sh
+export UCX_ERROR_SIGNALS=SIGILL,SIGBUS,SIGFPE
+export UCX_MEMTYPE_CACHE=no
+```
+
+All ranks must select the same action and flavor count.
+
 | Backend | Requirements |
 | --- | --- |
 | `:cpu` | MPI C++ compiler and OpenMP |
@@ -382,7 +393,9 @@ mpirun -n 2 julia examples/bridgepp/wilson_solver.jl "$lib"
 mpirun -n 2 julia examples/bridgepp/wilson_operator.jl "$lib"
 ```
 
-## Two-flavor Wilson and Wilson-Clover HMC
+## HMC
+
+### Wilson and Wilson-Clover
 
 The [HMC example](../../examples/bridgepp/wilson_hmc.jl) starts from a hot
 SU(3) lattice with the plaquette action at β = 5.5, κ = 0.08 and
@@ -399,13 +412,46 @@ The last arguments select a 12⁴ lattice and three trajectories.
 The [Clover example](../../examples/bridgepp/clover_hmc.jl) sets cSW = 1.2
 and uses direct CG on D†D. The Wilson example uses BiCGStab on D.
 `BridgePseudofermionMDAction(pf, links, solver)` borrows a native gauge and
-solver. Keep both open. It requires an unsmeared two-flavor Wilson or
+solver. Keep both open. For this example use an unsmeared two-flavor Wilson or
 Wilson-Clover action, unit normalization, r = 1 and matching hopping
 parameters, Clover coefficient and boundary signs.
 
+### One-link staggered fermions
+
+Run the [staggered example](../../examples/bridgepp/staggered_hmc.jl) with
+the lattice extent, trajectory count and flavor count after the library path.
+It uses mass 0.7, β = 5.5, antiperiodic temporal fermion boundaries and
+the same Sexton–Weingarten settings as the Wilson example.
+
+```sh
+mpirun -n 2 julia examples/bridgepp/staggered_hmc.jl "$lib" 12 3 4
+mpirun -n 2 julia examples/bridgepp/staggered_hmc.jl "$lib" 12 3 8
+```
+
+All four global extents must be even. For four flavors, Bridge++ forms
+ϕ = (1 + ε) D†η / 2, where ε is +1 on even sites and −1 on odd sites.
+For eight flavors it uses ϕ = D†η on all sites. The choice of sites sets
+the flavor count independently of solver preconditioning. Both examples
+use direct CG on the full D†D system. Rooted RHMC, HISQ and smearing are
+outside this interface.
+
+With a LatticeMatrices gauge configuration `U` and an open `ctx`, prepare
+the action as follows. Use the same mass and boundary signs in both operators.
+
+```julia
+noise = Initialize_pseudofermion_fields(U[1], "staggered")
+mass = 0.7
+D = Dirac_operator(U, noise, Dict("Dirac_operator" => "staggered", "mass" => mass))
+pf = PseudofermionMDAction(FermiAction(D, Dict("Nf" => 4)), similar(noise))
+links = to_bridge_native(U, ctx)
+solver = BridgeSolver(links; fermion=:Staggered, mass, solver=:CG, tolerance=1e-12)
+```
+
+### Trajectory and force
+
 The following excerpt shows how to connect the action to the integrator.
 Here `pf` is the Julia `PseudofermionMDAction`, `gauge` is the gauge action,
-and `noise` and `p` hold a Wilson spinor and the refreshed momenta.
+and `noise` and `p` hold a matching spinor and the refreshed momenta.
 The full example also handles Metropolis acceptance and restores the
 saved links on rejection.
 
@@ -420,13 +466,15 @@ h = md_trajectory!(U, p, driver)
 ```
 
 Julia draws the noise η, computes the gauge action, integrates the trajectory
-and performs the Metropolis step. Bridge++ forms ϕ = D†η. Each potential or
+and performs the Metropolis step. Close `solver`, `links` and `ctx` in that
+order after the last trajectory. Bridge++ forms ϕ from the noise as described
+above, using D†η for Wilson and Wilson-Clover. Each potential or
 force evaluation uploads the current links. With direct CG, Bridge++ solves
 D†D x = ϕ and Julia evaluates Re(ϕ†x). With a solver for D, the potential is
 ‖y‖² for D†y = ϕ, and the force also requires D x = y.
 
-Bridge++ evaluates the force from x with `Force_F_Wilson_Nf2` or
-`Force_F_Clover_Nf2`. This step runs on the host even when QXS or OpenACC
+Bridge++ evaluates the force from x with `Force_F_Wilson_Nf2`,
+`Force_F_Clover_Nf2` or `Force_F_Staggered`. This step runs on the host even when QXS or OpenACC
 performs the inversions. The Julia interface scales the projected force by
 one half to match the Gaugefields momentum convention. A failed residual
 check stops the trajectory.

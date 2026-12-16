@@ -41,8 +41,8 @@ function compare_hmc(lib, L=12, trajectories=3)
         # Discard a short warm-up and alternate the order of the timed runs.
         steps = i == 0 ? 1 : 50
         trajectory_length = steps / 50
-        driver = wilson_driver(U, gauge, fermion; steps, trajectory_length)
-        reference = wilson_driver(V, gauge, pf; steps, trajectory_length)
+        driver = bridge_md_driver(U, gauge, fermion; steps, trajectory_length)
+        reference = bridge_md_driver(V, gauge, pf; steps, trajectory_length)
         draw = MPI.bcast(root && i > 0 ? rand(rng) : 0.0, 0, comm)
         if isodd(i)
             br = timed_update!(U, initial, p, driver, fermion, noise, i, draw)

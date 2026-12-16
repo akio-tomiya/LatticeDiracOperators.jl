@@ -10,8 +10,8 @@
   preconditioning and full-system residual checks. Standard CPU solvers in
   Bridge++ 2.1.3 terminate the process on iteration exhaustion.
 - Add `BridgeDiracOperator` for D, D†, D†D, direct CG on D†D and multiple sources.
-- Add `BridgePseudofermionMDAction` for unsmeared two-flavor Wilson and
-  Wilson-Clover HMC with Bridge++ fermion forces.
+- Add `BridgePseudofermionMDAction` for two-flavor Wilson and Wilson-Clover
+  HMC and four- or eight-flavor one-link staggered HMC with Bridge++ forces.
 - Add a [Bridge++ guide](optional/bridgepp-c/bridge.md),
   [examples](examples/bridgepp/), [integration tests](test/bridgepp/)
   and [benchmarks](benchmark/bridgepp/). Native tests remain opt-in.

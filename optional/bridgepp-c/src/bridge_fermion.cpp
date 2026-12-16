@@ -3,6 +3,7 @@
 #include "Field/field_F.h"
 #undef Nc
 #include "Force/Fermion/force_F_Clover_Nf2.h"
+#include "Force/Fermion/force_F_Staggered.h"
 
 #ifdef USE_ALT_QXS
 #include "lib_alt_QXS/Fopr/afopr_Wilson.h"
@@ -526,7 +527,9 @@ struct BridgeSolver {
 
     void compute_force(double *out, const double *solution) {
         if (!force) {
-            if (dynamic_cast<Clover *>(op.get()))
+            if (b.nin() == 6)
+                force.reset(new Force_F_Staggered(force_params));
+            else if (dynamic_cast<Clover *>(op.get()))
                 force.reset(new Force_F_Clover_Nf2(force_params));
             else
                 force.reset(new Force_F_Wilson_Nf2(force_params));
@@ -541,7 +544,7 @@ struct BridgeSolver {
         std::copy_n(force_output->ptr(0), force_output->ntot(), out);
     }
 
-    enum class Apply { D, Adjoint, Normal };
+    enum class Apply { D, Adjoint, Normal, EvenAdjoint };
 
     int run_native(NativeField& dst, const NativeField& src, double *residual, int *count,
                    Apply mode = Apply::D) {
@@ -595,8 +598,16 @@ struct BridgeSolver {
                     *count = iterations;
                     *residual = diff;
                 }
-            } else if (mode == Apply::Adjoint) {
+            } else if (mode == Apply::Adjoint || mode == Apply::EvenAdjoint) {
                 op->mult_dag(dst, rhs);
+                if (mode == Apply::EvenAdjoint) {
+                    // Action_F_Staggered_lex keeps (1 + epsilon) D^dag eta / 2.
+#pragma omp barrier
+                    op->mult_gm5(*check, dst);
+#pragma omp barrier
+                    axpy(dst, 1.0, *check);
+                    scal(dst, 0.5);
+                }
             } else {
                 op->mult(dst, rhs);
             }
@@ -706,9 +717,23 @@ int bridge_apply_normal(BridgeSolver *s, double *out, const double *b) try {
     return s->run(out, b, nullptr, nullptr, BridgeSolver::Apply::Normal);
 } catch (...) { return BRIDGE_INTERNAL_ERROR; }
 
+static bool even_lattice() {
+    for (int d = 0; d < 4; ++d)
+        if (CommonParameters::Lsize(d) % 2) return false;
+    return true;
+}
+
+int bridge_staggered_even_adjoint(BridgeSolver *s, double *out, const double *b) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(s && out && b && s->b.nin() == 6 && even_lattice()))
+        return BRIDGE_INVALID_ARGUMENT;
+    return s->run(out, b, nullptr, nullptr, BridgeSolver::Apply::EvenAdjoint);
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
 int bridge_fermion_force(BridgeSolver *s, double *out, size_t bytes, const double *x) try {
     if (!active()) return BRIDGE_INVALID_STATE;
-    if (!all_ranks(s && out && x && s->b.nin() == 24 && valid_gauge_size(bytes)))
+    if (!all_ranks(s && out && x && valid_gauge_size(bytes) &&
+                   (s->b.nin() == 24 || even_lattice())))
         return BRIDGE_INVALID_ARGUMENT;
     s->compute_force(out, x);
     return BRIDGE_OK;
@@ -718,9 +743,7 @@ int bridge_solve_adjoint(BridgeSolver *s, double *out, const double *b,
                          double *res, int *n) try {
     if (!active()) return BRIDGE_INVALID_STATE;
     if (!all_ranks(s && !s->normal && out && b && res && n)) return BRIDGE_INVALID_ARGUMENT;
-    if (s->b.nin() == 6)
-        for (int d = 0; d < 4; ++d)
-            if (CommonParameters::Lsize(d) % 2) return BRIDGE_INVALID_ARGUMENT;
+    if (s->b.nin() == 6 && !even_lattice()) return BRIDGE_INVALID_ARGUMENT;
     return s->run(out, b, res, n, BridgeSolver::Apply::Adjoint);
 } catch (...) { return BRIDGE_INTERNAL_ERROR; }
 

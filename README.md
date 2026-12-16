@@ -1,6 +1,6 @@
 # LatticeDiracOperators
 
-Version 1.1.10 adds [optional Bridge++ support](optional/bridgepp-c/bridge.md) for Wilson, Wilson-Clover and staggered solves, direct CG on D†D and two-flavor Wilson and Wilson-Clover HMC. See [changes.md](changes.md#v1110).
+Version 1.1.10 adds [optional Bridge++ support](optional/bridgepp-c/bridge.md) for Wilson, Wilson-Clover and staggered solves and HMC, including direct CG on D†D. See [changes.md](changes.md#v1110).
 
 [![CI](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://akio-tomiya.github.io/LatticeDiracOperators.jl/dev/)
