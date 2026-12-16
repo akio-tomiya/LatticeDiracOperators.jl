@@ -45,6 +45,17 @@ function check_wilson_md(ctx, system, clover)
         end
     end
 
+    D = Dirac_operator(U, noise, Dict{String,Any}(
+        "Dirac_operator" => clover ? "WilsonClover" : "Wilson",
+        "κ" => kappa, "cSW" => 1.2, "solver" => opts.solver,
+        "backend" => :BridgePP, "context" => ctx))
+    @test_throws ArgumentError FermiAction(D, Dict("Nf"=>1))
+    direct = FermiAction(D, Dict("Nf"=>2))
+    @test evaluate_FermiAction(direct, U, pf.pseudofermion) ≈
+        md_potential(action, U, md_action_workspace(action, U)) rtol=1e-12
+    action = PseudofermionMDAction(direct, similar(noise))
+    refresh_pseudofermion!(action, U, noise; seed=UInt64(23))
+    @test bridge_buffer(to_bridge(action.pf.pseudofermion)) ≈ phi rtol=1e-12
     actions = MDActionSet(; gauge, fermion=action)
     plain = MDActionSet(; gauge, fermion=pf)
     driver = md_driver(U, actions; steps=4, trajectory_length=0.1)
@@ -68,6 +79,7 @@ function check_wilson_md(ctx, system, clover)
     @test reset_trajectory_state!(action) === action
     @test action.solves == 0 && iszero(action.max_residual)
 
+    close(D)
     close(solver)
     @test_throws ArgumentError BridgePseudofermionMDAction(pf, links, solver)
     close(links)

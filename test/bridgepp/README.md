@@ -14,6 +14,7 @@ julia test_julia_wilson.jl "$lib"
 julia test_julia.jl "$lib"
 julia test_clover.jl "$lib"
 julia test_operators.jl "$lib"
+julia test_parity.jl "$lib"
 julia test_hmc.jl "$lib"
 julia test_staggered_hmc.jl "$lib"
 julia test_normal.jl "$lib"
@@ -22,6 +23,7 @@ mpirun -n 2 julia test_julia_wilson.jl "$lib"
 mpirun -n 2 julia test_julia.jl "$lib"
 mpirun -n 2 julia test_clover.jl "$lib"
 mpirun -n 2 julia test_operators.jl "$lib"
+mpirun -n 2 julia test_parity.jl "$lib"
 mpirun -n 2 julia test_hmc.jl "$lib"
 mpirun -n 2 julia test_staggered_hmc.jl "$lib"
 mpirun -n 2 julia test_normal.jl "$lib"
@@ -45,6 +47,12 @@ solver selection and resource lifetimes. On QXS and OpenACC the tests
 also exercise recoverable iteration exhaustion. On standard CPU,
 Bridge++ 2.1.3 terminates the process in this case. The wrapper's
 `make check` verifies that behavior in an isolated process.
+
+The parity test checks dictionary construction, independent link updates,
+native complex vector operations, rank-local indexing and all three native
+products and solves. It also samples and evaluates a native pseudofermion.
+The HMC tests compare trajectories made through the common constructors with
+Julia trajectories, including one- and two-flavor staggered RHMC.
 
 The operator test compares D, D† and D†D with the Julia implementation.
 It checks sequential solves, updated links, native and standard spinors,

@@ -107,17 +107,6 @@ for N in (1, 6)
     end
 end
 
-function setindex_global!(a::WilsonFermion_4D_Bridge, v, c, x, y, z, t, spin)
-    pos = (x, y, z, t)
-    checkbounds(Bool, CartesianIndices((a.NC, a.NX, a.NY, a.NZ, a.NT, 4)),
-                c, pos..., spin) || throw(BoundsError(a, (c, pos..., spin)))
-    loc = pos .- a.coords .* a.PN
-    all(d -> 1 <= loc[d] <= a.PN[d], 1:4) && (a[c, loc..., spin] = v)
-    return v
-end
-setvalue_fermion!(a::WilsonFermion_4D_Bridge, v, c, x, y, z, t, s) =
-    setindex_global!(a, v, c, x, y, z, t, s)
-
 _spinor_layout(x::WilsonFermion_4D_MPILattice) = (x.f.dims, x.f.comm)
 _spinor_layout(x::WilsonFermion_4D_Bridge) = (x.PEs, x.comm)
 _spinor_layout(::WilsonFermion_4D) = ((1, 1, 1, 1), SerialCommunicator())
@@ -150,20 +139,6 @@ function from_bridge(b::WilsonFermion_4D_Bridge)
     x = WilsonFermion_4D_MPILattice(b.NC, b.NX, b.NY, b.NZ, b.NT; b.PEs, b.comm)
     substitute_fermion!(x, b)
     return x
-end
-
-function convert_to_normalvector(b::WilsonFermion_4D_Bridge)
-    get_nprocs(b) == 1 || return convert_to_normalvector(from_bridge(b))
-    return GC.@preserve b vec(Array(_spinor_view(b)))
-end
-
-function substitute_fermion!(b::WilsonFermion_4D_Bridge, values::AbstractVector)
-    dims = _spinor_size(b)
-    length(values) == prod(dims) || throw(DimensionMismatch("expected a global Wilson vector"))
-    ranges = ntuple(d -> (b.coords[d]*b.PN[d]+1):((b.coords[d]+1)*b.PN[d]), 4)
-    core = view(reshape(Array(values), dims), :, ranges..., :)
-    GC.@preserve b permutedims!(b.f, core, (1, 6, 2, 3, 4, 5))
-    return b
 end
 
 function substitute_fermion!(a::WilsonFermion_4D_Bridge, b::WilsonFermion_4D_Bridge)

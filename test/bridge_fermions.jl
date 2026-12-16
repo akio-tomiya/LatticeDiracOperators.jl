@@ -1,5 +1,5 @@
 module BridgeSpinorTests
-using Test
+using Test, LinearAlgebra
 import JACC
 JACC.@init_backend
 using Gaugefields, LatticeDiracOperators
@@ -69,6 +69,26 @@ const D = LatticeDiracOperators.Dirac_operators
         @test bridge_buffer(dup) == raw
     end
     @test convert_to_normalvector(from_bridge(b)) == expected
+    for field in (b, st)
+        a, z = similar(field), similar(field)
+        fill!(bridge_buffer(a), NaN)
+        gauss_distribution_fermion!(a; seed=123, sweep=7)
+        ref = from_bridge(field)
+        gauss_distribution_fermion!(ref; seed=123, sweep=7)
+        @test bridge_buffer(a) == bridge_buffer(to_bridge(ref))
+        v = convert_to_normalvector(ref)
+        @test convert_to_normalvector(a) == v
+        substitute_fermion!(z, v)
+        @test norm(z) ≈ norm(v)
+        axpy!(2im, a, z)
+        @test dot(a, z) ≈ (1+2im) * dot(v, v)
+        axpby!(1, a, -1, z)
+        add_fermion!(z, 2im, a)
+        add_fermion!(z, 1, a, 1, a)
+        @test convert_to_normalvector(z) ≈ 2v
+        gauss_distribution_fermion!(z, () -> 0.5)
+        @test all(isfinite, bridge_buffer(z))
+    end
     if n == 1
         for x in (D.WilsonFermion_4D_nowing(3, dims...), WilsonFermion_4D_wing(3, dims...))
             y = from_bridge(b, x)

@@ -89,6 +89,17 @@ function solve_system!(ctx, solver, dst, src, name=dst isa Ptr ? :bridge_solve_n
     return (; converged=iszero(rc), residual=residual[], nconv=Int(nconv[]))
 end
 
+function solve_factor!(ctx, solver, dst, src, adjoint)
+    name = dst isa Ptr ? :bridge_solve_factor_native : :bridge_solve_factor
+    residual, nconv = Ref{Cdouble}(), Ref{Cint}()
+    rc = ccall(symbol(ctx, name), Cint,
+        (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ref{Cdouble}, Ref{Cint}, Cint),
+        solver, dst, src, residual, nconv, adjoint)
+    rc == 3 && error("Bridge++ factor solve failed with relative residual $(residual[])")
+    check_status(rc, name)
+    return Int(nconv[])
+end
+
 function set_parameters!(ctx, handle, parameter, csw, bc, maxiter, tolerance)
     ptr = Ref(handle)
     rc = ccall(symbol(ctx, :bridge_solver_set_parameters), Cint,
@@ -117,6 +128,35 @@ function rational!(ctx, handle, out, source, coeffs, force)
     rc == 3 && error("Bridge++ multishift CG failed the true residual check: $(residual[])")
     check_status(rc, :bridge_staggered_rational)
     return (; converged=true, residual=residual[], nconv=Int(nconv[]))
+end
+
+function element!(ctx, x, i, value, write)
+    pair = Ref{ComplexF64}(value)
+    rc = ccall(symbol(ctx, :bridge_fermion_element), Cint,
+        (Ptr{Cvoid}, Csize_t, Ref{ComplexF64}, Cint), x, i-1, pair, write)
+    check_status(rc, :bridge_fermion_element)
+    return pair[]
+end
+
+function dot(ctx, x, y)
+    z = Ref{ComplexF64}()
+    rc = ccall(symbol(ctx, :bridge_fermion_dot), Cint,
+        (Ptr{Cvoid}, Ptr{Cvoid}, Ref{ComplexF64}), x, y, z)
+    check_status(rc, :bridge_fermion_dot)
+    return z[]
+end
+
+function axpby!(ctx, a, x, b, y)
+    rc = ccall(symbol(ctx, :bridge_fermion_axpby), Cint,
+        (Ptr{Cvoid}, Ptr{Cvoid}, Cdouble, Cdouble, Cdouble, Cdouble),
+        y, x, real(a), imag(a), real(b), imag(b))
+    check_status(rc, :bridge_fermion_axpby)
+end
+
+function set_standard_gauge!(ctx, solver, links)
+    rc = ccall(symbol(ctx, :bridge_solver_set_gauge_field_g), Cint,
+        (Ptr{Cvoid}, Ptr{ComplexF64}, Csize_t), solver, links, sizeof(links))
+    check_status(rc, :bridge_solver_set_gauge_field_g)
 end
 
 end

@@ -8,6 +8,7 @@ two Wilson or Wilson-Clover flavors and one, two, four or eight one-link stagger
 | Task | Julia entry point | Native library |
 | --- | --- | --- |
 | Convert or inspect a standard spinor | [`to_bridge` and `bridge_buffer`](#standard-spinors) | None |
+| Select Bridge++ in an existing Julia driver | [`Dirac_operator`, `FermiAction`, `PseudofermionMDAction`](#common-julia-interface) | `libbridge_ldo.so` |
 | Apply or invert D, D† or D†D on Julia fields | [`BridgeDiracOperator`](#solve-on-julia-fields) | `libbridge_ldo.so` |
 | Reuse native allocations and inspect convergence | [`BridgeSolver`](#reuse-native-fields) | `libbridge_ldo.so` |
 | Solve D†D directly with CG | [`solver=:CG`](#staggered-fields-and-direct-cg) | `libbridge_ldo.so` |
@@ -82,6 +83,14 @@ selects the spinor type when wrapping an array with `bridge_fermion`.
 Staggered conversion supports `StaggeredFermion_4D_MPILattice` with JACC and
 the same process grid. Both spinor families use host `ComplexF64` buffers.
 
+For both families, `gauss_distribution_fermion!(b; seed=23, sweep=1)`
+uses the same global site counters and JACC noise generator as the Julia
+field, then copies the local interior into standard order. The keyword
+form allocates a temporary LatticeMatrices field. `dot` and `norm` reduce
+over the communicator. Use `axpy!`, `axpby!` and `add_fermion!` on fields
+of the same layout. `convert_to_normalvector(b)` returns the global vector
+in Julia logical order. It gathers the field in MPI runs.
+
 ## Build the combined library
 
 Build once before starting MPI ranks. The [build reference](README.md)
@@ -128,6 +137,74 @@ wrapper path is `<build_root>/<backend>/libbridge_ldo.so`. Each helper
 otherwise creates a separate temporary directory that survives Julia exit
 but may be removed by system cleanup. Use a fresh root for a new archive.
 Choose paths without whitespace.
+
+## Common Julia interface
+
+The [complete example](../../examples/bridgepp/common_interface.jl) solves
+a staggered system, updates the mass and runs a two-flavor RHMC proposal.
+Start a fresh process after building the combined library.
+
+```sh
+julia examples/bridgepp/common_interface.jl /path/to/libbridge_ldo.so 12
+```
+
+The only additional entries needed for this operator are `"backend"` and
+`"context"`. Supply the path explicitly. A Julia spinor, a standard Bridge++
+spinor or a native spinor can serve as the prototype.
+
+```julia
+import JACC
+JACC.@init_backend
+using Gaugefields, LatticeDiracOperators, LinearAlgebra
+
+U = gauge_configuration((8, 4, 4, 8); start=:hot, seed=31)
+x = Initialize_pseudofermion_fields(U[1], "staggered")
+gauss_distribution_fermion!(x; seed=23)
+ctx = BridgeContext(only(ARGS), U)
+p = Dict{String,Any}("Dirac_operator" => "staggered", "mass" => 0.7,
+                     "backend" => :BridgePP, "context" => ctx)
+D = Dirac_operator(U, x, p)
+b, y = similar(x), similar(x)
+mul!(b, D, x)
+result = solve_DinvX!(y, D, b)
+set_parameters!(D; mass=0.6)
+
+action = FermiAction(D, Dict("Nf" => 2))
+phi = similar(x)
+pf = PseudofermionMDAction(action, phi)
+refresh_pseudofermion!(pf, U, x; seed=23, sweep=1)
+@show result.residual evaluate_FermiAction(action, U, phi)
+close(D)
+close(ctx)
+```
+
+| Dictionary key | Meaning |
+| --- | --- |
+| `"Dirac_operator"` | `"Wilson"`, `"WilsonClover"` or `"staggered"` |
+| `"κ"` or `"kappa"` | Wilson hopping parameter. Clover also uses `"cSW"` (default 1.5612). |
+| `"mass"` | Staggered mass |
+| `"boundarycondition"` | Four signs, taken from the LatticeMatrices prototype when available. Otherwise the default is (1,1,1,−1). |
+| `"solver"` or `"method_CG"` | Bridge++ method name, for example `:BiCGStab` or `"bicgstab"` |
+| `"maxiter"` or `"MaxCGstep"` | Iteration limit, default 1000 |
+| `"tolerance"` | Relative residual, default 1e-12. Supply this explicitly if the dictionary contains the Julia stopping criterion `"eps_CG"`. |
+| `"preconditioner"` | `:none`, `:EvenOdd` or `:MixedPrecision` where supported. Inner options and `"krylov_dim"` use the names from `BridgeSolver`. |
+
+`D(V)` returns an independent operator with the current parameters and the
+links from V. Close both operators. `set_gauge!(D, V)` reuses the existing
+operator in place. `DdagD_operator(U, x, p)` defaults to direct CG and owns
+its operator, so call `close` on the result. `D' * D` and `DdagD_operator(D)`
+borrow D. Close D after its last use.
+
+The action and the MD provider borrow D. Each action evaluation refreshes
+D's gauge copy from the supplied links. Pass `pf` directly to
+`MDActionSet(; gauge, fermion=pf)`. Use `set_parameters!(D; mass=...)`
+once between trajectories and refresh `pf` before the next trajectory.
+The lower-level calls `gauss_sampling_in_action!`, `sample_pseudofermions!`
+and `evaluate_FermiAction` also accept a Bridge++ action. For the projected
+MD force use `Gaugefields.md_force!` with the provider. Bridge++ supplies
+the projected force, so the raw derivative API `calc_UdSfdU!` is unavailable.
+Smearing is unsupported. See [HMC](#hmc) for the supported flavor counts,
+rational approximations and the alternative adapter for existing Julia actions.
 
 ## Solve on Julia fields
 
@@ -197,6 +274,9 @@ close(ctx)
   on both sides. Staggered uses the site parity sign ε and requires even
   global extents for this transformation.
 - With a solver for D, a normal solve inverts D† and then D once each.
+  For this composition the wrapper requests one tenth of the target
+  tolerance per factor, bounded below by the Bridge++ precision limit.
+  It caches the factor solver and shares the operator and preconditioner.
   It sums the two solver counts and checks the residual of the full
   product. A failed check
   raises an error without retrying.
@@ -279,8 +359,8 @@ A mass-only update without even-odd preconditioning reuses the staggered
 operator and shift workspaces. Other changes rebuild dependent native
 objects using the current gauge copy and preserve the method and
 preconditioner. Reacquire borrowed C handles after a change.
-Change physical parameters only between trajectories, update the Julia
-operator as well, and refresh the pseudofermion before use. For example,
+When adapting a separate Julia action with `BridgePseudofermionMDAction`,
+change physical parameters between trajectories on both operators. For example,
 with a staggered action `fermion` and matching fields, change the mass
 between trajectories with
 
@@ -335,9 +415,19 @@ while a solver is open, call `copy_bridge!(g, to_bridge(Unew))` followed by
 
 For multiple sources, `solve!(solutions, solver, sources)` returns one
 result per source in input order. Check each result before using its
-solution. For D, both `mul!` and `solve_DinvX!` accept native spinors.
-Native spinors also support direct CG via `solve_DinvX!(xn, D' * D, bn)`.
-Use Julia fields or standard spinors for other adjoint and normal operations.
+solution. Both `mul!` and `solve_DinvX!` accept native spinors for D, D†
+and D†D, including direct CG on D†D. Supply distinct input and output
+handles from the same context. A composed normal solve allocates a temporary
+native spinor. A failed solve can modify native output.
+
+`similar(bn)` allocates another owned native field. Close it when done.
+`clear_fermion!`, `substitute_fermion!` between native fields, `dot`, `norm`,
+`axpy!`, `axpby!` and `add_fermion!` use Bridge++ vector operations.
+`size` and `length` describe the local field. Linear and six-index scalar
+access is rank-local. Packed builds unpack the local field for each scalar
+access and repack on writes. Prefer bulk transfers for loops. Gaussian
+noise generation, Julia conversions and MD use standard staging buffers.
+
 At the lower level, `solve!(xn, solver, bn)` solves D†D for `:CG` and D
 for all other methods. `mul!(xn, solver, bn)` always applies D.
 
@@ -491,7 +581,8 @@ the flavor count independently of solver preconditioning. Both examples
 use direct CG on the full D†D system. HISQ and smearing remain outside
 the Bridge++ interface.
 
-For one or two flavors, choose `solver=:CG`. RHMC uses the full lattice.
+For one or two flavors RHMC uses a separate multishift CG on the full
+lattice, independent of the selected solver for D.
 With A = D†D, the default coefficient tables from LDO give
 
 | Stage | Expression | Exponent p of R(A) ≈ Aᵖ | Poles |

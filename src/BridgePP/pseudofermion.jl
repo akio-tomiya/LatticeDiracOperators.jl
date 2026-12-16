@@ -26,11 +26,18 @@ mutable struct BridgePseudofermionMDAction{P,G,S}
     max_residual::Float64
 
     function BridgePseudofermionMDAction(
-        pf::PseudofermionMDAction, gauge::BridgeNativeGaugefield, solver::BridgeSolver,
+        pf::PseudofermionMDAction, gauge::Union{Nothing,BridgeNativeGaugefield}, solver::BridgeSolver,
     )
         bridge_handle(solver)
-        _solver_field(solver, gauge)
         action = pf.action
+        if isnothing(gauge)
+            action isa BridgeFermiAction && action.diracoperator.solver === solver &&
+                isnothing(pf.smearing) || throw(ArgumentError("expected a matching Bridge++ action"))
+            _check_bridge_spinor(action.diracoperator, pf.pseudofermion)
+            return new{typeof(pf),Nothing,typeof(solver)}(
+                pf, nothing, solver, action.rational, _bridge_physics(solver), 0, 0.0)
+        end
+        _solver_field(solver, gauge)
         action isa Union{Dirac_operators.WilsonFermiAction{4},StaggeredFermiAction{4}} &&
             isnothing(pf.smearing) && !action.hascovnet ||
             throw(ArgumentError("expected an unsmeared 4D Wilson, Wilson-Clover or staggered action"))
@@ -42,9 +49,6 @@ mutable struct BridgePseudofermionMDAction{P,G,S}
                 throw(ArgumentError("expected matching one-link staggered fields and solver"))
             action.Nf in (1, 2, 4, 8) ||
                 throw(ArgumentError("expected one, two, four or eight staggered flavors"))
-            if action.Nf in (1, 2) && solver.method !== :CG
-                throw(ArgumentError("staggered RHMC requires solver=:CG"))
-            end
             all(iseven, solver.context.PN .* solver.context.PEs) ||
                 throw(ArgumentError("staggered HMC requires even global extents"))
             D.mass == solver.mass || throw(ArgumentError("staggered masses differ"))
@@ -62,6 +66,16 @@ mutable struct BridgePseudofermionMDAction{P,G,S}
             pf, gauge, solver, rational, _bridge_physics(solver), 0, 0.0)
     end
 end
+
+# Preserve the public fields of PseudofermionMDAction for driver code.
+function Base.getproperty(a::BridgePseudofermionMDAction, name::Symbol)
+    if name === :action || name === :pseudofermion || name === :smearing
+        return getproperty(getfield(a, :pf), name)
+    end
+    return getfield(a, name)
+end
+Base.propertynames(a::BridgePseudofermionMDAction, private::Bool=false) =
+    (fieldnames(typeof(a))..., :action, :pseudofermion, :smearing)
 
 function _check_bridge_wilson_action(action, D, solver)
     if action.hascloverterm
@@ -110,6 +124,7 @@ end
 function _check_bridge_parameters(a)
     action, s = a.pf.action, a.solver
     D = action.diracoperator
+    action isa BridgeFermiAction && return _check_bridge_spinor(D, a.pf.pseudofermion)
     if action isa StaggeredFermiAction
         Tuple(a.pf.pseudofermion.f.phases) == s.boundary ||
             throw(ArgumentError("staggered pseudofermion boundary signs differ from the solver"))
@@ -129,7 +144,7 @@ function _bridge_md_rational!(out, a, b, coeffs; force=false)
 end
 
 function reset_trajectory_state!(a::BridgePseudofermionMDAction)
-    reset_trajectory_state!(a.pf)
+    isnothing(a.gauge) || reset_trajectory_state!(a.pf)
     a.solves = 0
     a.max_residual = 0
     return a
@@ -139,17 +154,33 @@ function refresh_pseudofermion!(a::BridgePseudofermionMDAction, U, noise; kwargs
     _check_bridge_parameters(a)
     a.sampled_parameters = nothing
     clear_fermion!(noise)
-    operation = :bridge_apply_adjoint
-    if a.pf.action isa StaggeredFermiAction
-        # The Julia Nf=4 sampler also performs a solve. Use raw noise here
-        # and let Bridge++ form the projected source directly.
+    if a.solver.fermion === :Staggered
+        # Bridge++ performs the even-site projection for four flavors.
         gauss_distribution_fermion!(noise; kwargs...)
-        a.pf.action.Nf == 4 && (operation = :bridge_staggered_even_adjoint)
     else
         gauss_sampling_in_action!(noise, U, a.pf.action; kwargs...)
     end
-    copy_bridge!(a.gauge, to_bridge(U))
-    set_gauge!(a.solver, a.gauge)
+    return _sample_bridge!(a, U, noise)
+end
+
+function _upload_bridge_links!(a, links)
+    if isnothing(a.gauge)
+        ctx = a.solver.context
+        data = BridgePP.checked_buffer(ctx, links)
+        GC.@preserve links BridgeFermionAPI.set_standard_gauge!(ctx, bridge_handle(a.solver), data)
+    else
+        copy_bridge!(a.gauge, links)
+        set_gauge!(a.solver, a.gauge)
+    end
+end
+
+function _sample_bridge!(a, U, noise)
+    if a.pf.action isa BridgeFermiAction
+        _check_bridge_spinor(a.pf.action.diracoperator, noise)
+    end
+    operation = a.solver.fermion === :Staggered && a.pf.action.Nf == 4 ?
+                :bridge_staggered_even_adjoint : :bridge_apply_adjoint
+    _upload_bridge_links!(a, to_bridge(U))
     b = to_bridge(noise)
     phi = similar(b)
     a.solves = 0
@@ -187,8 +218,7 @@ function _bridge_md_solution!(a, U, w; force=false)
     a.sampled_parameters == _bridge_physics(a.solver) ||
         throw(ArgumentError("refresh the pseudofermion after changing physical or rational parameters"))
     copy_configuration!(w.links, U)
-    copy_bridge!(a.gauge, w.links)
-    set_gauge!(a.solver, a.gauge)
+    _upload_bridge_links!(a, w.links)
     substitute_fermion!(w.b, a.pf.pseudofermion)
     if !isnothing(a.rational)
         r = force ? a.rational.md : a.rational.action

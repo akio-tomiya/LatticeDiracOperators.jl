@@ -240,6 +240,16 @@ and HMC with Wilson, Wilson-Clover and one-link staggered fermions.
   Gaussian noise for four flavors and `bridge_apply_adjoint` for eight.
   Both paths use full-volume buffers with six doubles per site and require
   even global lattice extents.
+- The native counterparts `bridge_apply_adjoint_native`,
+  `bridge_apply_normal_native` and `bridge_solve_adjoint_native` accept
+  distinct spinor handles. For a composed normal solve use
+  `bridge_solve_factor` or `bridge_solve_factor_native` once per factor
+  and verify the residual of the full product.
+- `bridge_fermion_dot` returns the global complex inner product.
+  `bridge_fermion_axpby` supports complex coefficients and aliased fields.
+  `bridge_fermion_element` accesses a zero-based local complex element
+  in standard order without MPI communication. Packed fields use the
+  host mirror for scalar access.
 - `bridge_solver_set_parameters` takes a pointer to the solver handle.
   It preserves the gauge and may replace the handle on success.
   `bridge_staggered_rational` accepts a constant, weights and ascending

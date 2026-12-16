@@ -23,6 +23,14 @@ BRIDGE_FERMION_1 {
     bridge_solver_create_fermion;
     bridge_solver_create_native;
     bridge_solver_set_gauge_native;
+    bridge_fermion_element;
+    bridge_fermion_dot;
+    bridge_fermion_axpby;
+    bridge_solve_factor;
+    bridge_solve_factor_native;
+    bridge_apply_adjoint_native;
+    bridge_apply_normal_native;
+    bridge_solve_adjoint_native;
     bridge_apply_native;
     bridge_solve_native;
     bridge_solver_set_parameters;

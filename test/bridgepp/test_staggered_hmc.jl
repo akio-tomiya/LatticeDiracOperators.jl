@@ -51,6 +51,21 @@ function compare_staggered(ctx, system, Nf)
     end
     @test force_error < 1e-9
 
+    # Use the common constructors and a standard spinor for the trajectory.
+    # RHMC has its own multishift CG regardless of the ordinary D solver.
+    D = Dirac_operator(U, noise, Dict{String,Any}(
+        "Dirac_operator"=>"staggered", "mass"=>mass, "backend"=>:BridgePP, "context"=>ctx,
+        "solver"=>Nf in (1, 2) ? :BiCGStab : :CG))
+    direct = FermiAction(D, Dict("Nf"=>Nf))
+    phi = to_bridge(expected)
+    gauss_sampling_in_action!(noise, U, direct; seed=UInt64(23), sweep=1)
+    sample_pseudofermions!(phi, U, direct, noise)
+    @test bridge_buffer(phi) ≈ bridge_buffer(to_bridge(expected)) rtol=1e-12
+    @test evaluate_FermiAction(direct, U, phi) ≈ potential rtol=1e-10
+    action = PseudofermionMDAction(direct, phi)
+    refresh_pseudofermion!(action, U, noise; seed=UInt64(23), sweep=1)
+    @test bridge_buffer(phi) ≈ bridge_buffer(to_bridge(expected)) rtol=1e-12
+
     initial, reference = map(similar, U), map(similar, U)
     copy_configuration!(initial, U)
     copy_configuration!(reference, U)
@@ -72,6 +87,9 @@ function compare_staggered(ctx, system, Nf)
     MPI.Comm_rank(comm) == 0 && @show Nf force_error h hr difference reversal action.max_residual
     @test reset_trajectory_state!(action) === action
     @test action.solves == 0 && iszero(action.max_residual)
+    set_parameters!(D; mass=0.8)
+    @test_throws ArgumentError md_potential(action, U, md_action_workspace(action, U))
+    close(D)
     close(s)
     for options in ((; fermion=:Wilson, kappa=0.1), (; fermion=:Staggered, mass=0.4),
                     (; fermion=:Staggered, mass, boundary=(1,1,1,1)))

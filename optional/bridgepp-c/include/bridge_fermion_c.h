@@ -22,6 +22,12 @@ int bridge_fermion_create(BridgeFermion **out, const double *data, size_t bytes)
 int bridge_staggered_create(BridgeFermion **out, const double *data, size_t bytes);
 int bridge_fermion_write(BridgeFermion *field, const double *data, size_t bytes);
 int bridge_fermion_read(BridgeFermion *field, double *data, size_t bytes);
+/* Local zero-based complex index in standard storage order. pair = {real, imag}. */
+int bridge_fermion_element(BridgeFermion *f, size_t i, double pair[2], int write);
+/* Global x^dag y and y <- a x + b y. */
+int bridge_fermion_dot(const BridgeFermion *x, const BridgeFermion *y, double pair[2]);
+int bridge_fermion_axpby(BridgeFermion *y, const BridgeFermion *x,
+                         double ar, double ai, double br, double bi);
 int bridge_fermion_destroy(BridgeFermion *field);
 
 /* Each gauge[mu] holds 18 doubles per local site, with x varying fastest.
@@ -104,6 +110,16 @@ int bridge_solver_create_native(BridgeSolver **out, const BridgeGauge *gauge,
                                 double kappa, const int boundary[4],
                                 int max_iterations, double relative_tolerance);
 int bridge_solver_set_gauge_native(BridgeSolver *solver, const BridgeGauge *gauge);
+/* One factor of a composed normal solve, with a tighter stopping criterion.
+   Set adjoint to 1 for the first solve and 0 for the second. */
+int bridge_solve_factor(BridgeSolver *s, double *x, const double *b,
+                        double *res, int *n, int adjoint);
+int bridge_solve_factor_native(BridgeSolver *s, BridgeFermion *x, const BridgeFermion *b,
+                               double *res, int *n, int adjoint);
+int bridge_apply_adjoint_native(BridgeSolver *s, BridgeFermion *x, const BridgeFermion *b);
+int bridge_apply_normal_native(BridgeSolver *s, BridgeFermion *x, const BridgeFermion *b);
+int bridge_solve_adjoint_native(BridgeSolver *s, BridgeFermion *x, const BridgeFermion *b,
+                                double *res, int *n);
 int bridge_apply_native(BridgeSolver *solver, BridgeFermion *out, const BridgeFermion *source);
 int bridge_solve_native(BridgeSolver *solver, BridgeFermion *out, const BridgeFermion *source,
                         double *relative_residual, int *nconv);
@@ -114,7 +130,7 @@ int bridge_solver_set_parameters(BridgeSolver **solver, double kappa_or_mass,
                                  double csw, const int boundary[4],
                                  int max_iterations, double relative_tolerance);
 
-/* Full staggered D^dag D, solver method CG. Evaluate c + sum a[i]/(A+b[i])
+/* Full staggered D^dag D, independent multishift CG. Evaluate c + sum a[i]/(A+b[i])
    on source, or return the weighted fermion force in standard Field_G order
    when force=1. Shifts b must be positive and ascending. All ranks supply
    identical coefficients. The residual is the maximum true relative residual.

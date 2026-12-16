@@ -1,8 +1,8 @@
 export apply_rational!, set_rational_parameters!
 
 function _bridge_rational!(out, s, b, coeffs; force=false)
-    s.fermion === :Staggered && s.method === :CG ||
-        throw(ArgumentError("Bridge++ rational functions require fermion=:Staggered and solver=:CG"))
+    s.fermion === :Staggered ||
+        throw(ArgumentError("Bridge++ rational functions require fermion=:Staggered"))
     src = BridgePP.checked_buffer(s.context, b)
     dst = BridgePP.checked_buffer(s.context, out)
     return GC.@preserve out b BridgeFermionAPI.rational!(
@@ -14,7 +14,7 @@ end
 
 Apply a `LatticeDiracOperators.Rhmc.RHMC` approximation to D†D using one
 Bridge++ multishift CG solve. With `inverse=true` use the opposite exponent.
-Requires a full staggered operator with `solver=:CG`. Returns the maximum
+Uses the full staggered operator independently of the solver for D. Returns the maximum
 true relative residual and the raw upstream count. Bridge++ 2.1.3 exits the
 process on iteration exhaustion on all backends.
 """

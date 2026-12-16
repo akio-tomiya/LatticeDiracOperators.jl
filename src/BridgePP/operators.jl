@@ -51,10 +51,10 @@ struct BridgeAdjoint{D<:BridgeDiracOperator} <: Dirac_operators.Adjoint_Dirac_op
 end
 struct BridgeNormal{D<:BridgeDiracOperator} <: DdagD_operator
     dirac::D
+    owns_dirac::Bool
 end
 
 const _BridgeOperator = Union{BridgeDiracOperator,BridgeAdjoint,BridgeNormal}
-const _JuliaSpinor{NC} = Union{Dirac_operators.WilsonFermion_4D{NC},StaggeredFermion_4D_MPILattice{NC},StaggeredFermion_4D_Bridge{NC}}
 
 _bridge_parent(D::BridgeDiracOperator) = D
 _bridge_parent(A::BridgeAdjoint) = A.parent
@@ -62,7 +62,7 @@ _bridge_parent(A::BridgeNormal) = A.dirac
 
 Base.adjoint(D::BridgeDiracOperator) = BridgeAdjoint(D)
 Base.adjoint(A::BridgeNormal) = A
-DdagD_operator(D::BridgeDiracOperator) = BridgeNormal(D)
+DdagD_operator(D::BridgeDiracOperator) = BridgeNormal(D, false)
 function Base.:*(A::BridgeAdjoint, D::BridgeDiracOperator)
     A.parent === D || throw(ArgumentError("D' * D requires the same BridgeDiracOperator"))
     return DdagD_operator(D)
@@ -75,6 +75,10 @@ function Base.size(D::BridgeDiracOperator)
     return (n, n)
 end
 Base.size(A::BridgeAdjoint) = size(A.parent)
+Base.size(A::BridgeNormal) = size(A.dirac)
+Base.close(A::BridgeNormal) = A.owns_dirac ? close(A.dirac) : nothing
+Base.adjoint(A::BridgeAdjoint) = A.parent
+Dirac_operators.get_boundarycondition(A::BridgeAdjoint) = Dirac_operators.get_boundarycondition(A.parent)
 Dirac_operators.get_boundarycondition(D::BridgeDiracOperator) = collect(D.solver.boundary)
 Dirac_operators.get_boundarycondition(A::BridgeNormal) = Dirac_operators.get_boundarycondition(A.dirac)
 
@@ -90,15 +94,23 @@ function set_gauge!(D::BridgeDiracOperator, U)
     end
 end
 
-function _bridge_prepare!(D, x, b)
+function _check_bridge_spinor(D, field)
     bridge_handle(D.solver)
-    for field in (x, b)
+    if field isa BridgeNativeFermion
+        _solver_field(D.solver, field)
+        size(field) == size(D.source) || throw(DimensionMismatch("wrong spinor family"))
+    else
         Dirac_operators._check_spinor(D.source, field)
         if field isa Union{WilsonFermion_4D_MPILattice,StaggeredFermion_4D_MPILattice}
             all(D.solver.boundary .== field.f.phases) ||
                 throw(ArgumentError("Fermion boundary signs differ from the Bridge++ solver"))
         end
     end
+end
+
+function _bridge_prepare!(D, x, b)
+    _check_bridge_spinor(D, x)
+    _check_bridge_spinor(D, b)
     substitute_fermion!(D.source, b)
 end
 
@@ -107,7 +119,11 @@ _bridge_apply!(out, D::BridgeDiracOperator, b) = mul!(out, D.solver, b)
 function _bridge_apply!(out, A::Union{BridgeAdjoint,BridgeNormal}, b)
     solver = _bridge_parent(A).solver
     dst, src = _solver_buffers(solver, out, b)
-    name = A isa BridgeNormal ? :bridge_apply_normal : :bridge_apply_adjoint
+    name = if dst isa Ptr
+        A isa BridgeNormal ? :bridge_apply_normal_native : :bridge_apply_adjoint_native
+    else
+        A isa BridgeNormal ? :bridge_apply_normal : :bridge_apply_adjoint
+    end
     GC.@preserve out b BridgeFermionAPI.apply_operator!(solver.context, bridge_handle(solver), dst, src, name)
     return out
 end
@@ -125,33 +141,40 @@ function _bridge_adjoint_solve!(out, solver, b)
     solver.method === :CG && throw(ArgumentError("use D' * D with solver=:CG"))
     dst, src = _solver_buffers(solver, out, b)
     r = GC.@preserve out b BridgeFermionAPI.solve_system!(
-        solver.context, bridge_handle(solver), dst, src, :bridge_solve_adjoint)
+        solver.context, bridge_handle(solver), dst, src, dst isa Ptr ? :bridge_solve_adjoint_native : :bridge_solve_adjoint)
     r.converged || error("Bridge++ adjoint inversion failed: $r")
     return r
 end
 _bridge_solve!(out, A::BridgeAdjoint, b) = _bridge_adjoint_solve!(out, A.parent.solver, b)
 
-function _bridge_solve!(out, A::BridgeNormal, b)
-    D = A.dirac
-    D.solver.method === :CG && return _bridge_checked_solve!(out, D, b)
-    w = D.work
-    substitute_fermion!(w, b)
-    norm2(v) = Gaugefields.Communication.allreduce_sum(
-        sum(abs2, bridge_buffer(v)), D.solver.context.comm)
-    b2 = norm2(b)
-    if iszero(b2)
+function _solve_factor!(out, s, b, adjoint)
+    dst, src = _solver_buffers(s, out, b)
+    return GC.@preserve out b BridgeFermionAPI.solve_factor!(
+        s.context, bridge_handle(s), dst, src, adjoint)
+end
+
+function _solve_product!(out, A, b, w)
+    s = A.dirac.solver
+    bn = LinearAlgebra.norm(b)
+    if iszero(bn)
         clear_fermion!(out)
         return (; converged=true, residual=0.0, nconv=0)
     end
     # Compose the two upstream solves once and verify the full product.
-    first = _bridge_solve!(w, D', w)
-    second = _bridge_solve!(out, D, w)
+    nconv = _solve_factor!(w, s, b, true)
+    nconv += _solve_factor!(out, s, w, false)
     _bridge_apply!(w, A, out)
-    bridge_buffer(w) .-= bridge_buffer(b)
-    residual = sqrt(norm2(w) / b2)
-    residual <= D.solver.tolerance ||
+    LinearAlgebra.axpy!(-1, b, w)
+    residual = LinearAlgebra.norm(w) / bn
+    residual <= s.tolerance ||
         error("Bridge++ D†D inversion failed with relative residual $residual")
-    return (; converged=true, residual, nconv=first.nconv + second.nconv)
+    return (; converged=true, residual, nconv)
+end
+
+function _bridge_solve!(out, A::BridgeNormal, b)
+    D = A.dirac
+    D.solver.method === :CG && return _bridge_checked_solve!(out, D, b)
+    return _solve_product!(out, A, b, D.work)
 end
 
 # The native C path bypasses the Julia spinor staging buffers.
@@ -179,9 +202,21 @@ for Op in (BridgeDiracOperator, BridgeAdjoint, BridgeNormal)
     end
 end
 
+mul!(y::BridgeNativeFermion, A::Union{BridgeAdjoint,BridgeNormal}, x::BridgeNativeFermion) =
+    _bridge_apply!(y, A, x)
+solve_DinvX!(x::BridgeNativeFermion, A::BridgeAdjoint, b::BridgeNativeFermion) =
+    _bridge_solve!(x, A, b)
+
 function solve_DinvX!(x::BridgeNativeFermion, A::BridgeNormal, b::BridgeNativeFermion)
-    A.dirac.solver.method === :CG || throw(ArgumentError("native normal solves require solver=:CG"))
-    return _bridge_checked_solve!(x, A.dirac, b)
+    D = A.dirac
+    D.solver.method === :CG && return _bridge_checked_solve!(x, D, b)
+    _solver_buffers(D.solver, x, b)
+    w = similar(b)
+    try
+        return _solve_product!(x, A, b, w)
+    finally
+        close(w)
+    end
 end
 
 function _bridge_batch(f, xs, A, bs, solver)
@@ -201,11 +236,11 @@ end
 Solve one system per source, in order, using the same Bridge++ solver.
 A can be D, D' or DdagD_operator(D). Use independent output buffers, with
 the same number of sources on every rank. Returns one result per source.
-A failed residual check raises an error before copying that solution.
+A failed residual check raises an error. Native outputs may already be modified.
 On standard CPU, Bridge++ 2.1.3 exits the process on iteration exhaustion.
 """
-function solve_DinvX!(xs::AbstractVector{<:_JuliaSpinor}, A::_BridgeOperator,
-                      bs::AbstractVector{<:_JuliaSpinor})
+function solve_DinvX!(xs::AbstractVector{<:Union{_JuliaSpinor,BridgeNativeFermion}}, A::_BridgeOperator,
+                      bs::AbstractVector{<:Union{_JuliaSpinor,BridgeNativeFermion}})
     return _bridge_batch(solve_DinvX!, xs, A, bs, _bridge_parent(A).solver)
 end
 
@@ -222,4 +257,68 @@ end
 function set_solver_parameters!(D::BridgeDiracOperator; kwargs...)
     set_solver_parameters!(D.solver; kwargs...)
     return D
+end
+
+# Like the Julia operators, D(U) leaves D usable on its original links.
+function (D::BridgeDiracOperator)(links::BridgeNativeGaugefield)
+    s = D.solver
+    bridge_handle(s)
+    g = _solver_field(s, links)
+    b, x, tmp = similar(D.source), similar(D.solution), similar(D.work)
+    handle = BridgeFermionAPI.create_solver(s.context, g, s.fermion, s.csw,
+        something(s.mass, s.kappa), collect(s.boundary), s.maxiter, s.tolerance, s.options)
+    solver = BridgeSolver(s.context, handle, s.fermion, s.csw, s.kappa, s.mass,
+                          s.method, s.maxiter, s.tolerance, s.boundary, s.options)
+    return BridgeDiracOperator(solver, b, x, tmp)
+end
+
+function (D::BridgeDiracOperator)(U)
+    bridge_handle(D.solver)
+    return to_bridge_native(U, D.solver.context) do links
+        D(links)
+    end
+end
+
+function Dirac_operators._bridge_dirac_operator(U, x, p; normal=false)
+    ctx = get(p, "context", nothing)
+    ctx isa BridgeContext || throw(ArgumentError("supply an explicit BridgeContext as context"))
+    x isa Union{_JuliaSpinor,BridgeNativeFermion} ||
+        throw(ArgumentError("expected a four-dimensional Wilson or staggered spinor"))
+    name = p["Dirac_operator"]
+    family = if name == "WilsonClover" || (name == "Wilson" && get(p, "hasclover", false))
+        :Clover
+    elseif name == "Wilson"
+        :Wilson
+    elseif name == "staggered"
+        :Staggered
+    else
+        throw(ArgumentError("Bridge++ supports Wilson, WilsonClover and staggered"))
+    end
+    get(p, "r", 1) == get(p, "factor", 1) == 1 && !get(p, "Donly", false) ||
+        throw(ArgumentError("Bridge++ requires the full operator with r=factor=1"))
+    haskey(p, "eps_CG") && !haskey(p, "tolerance") &&
+        throw(ArgumentError("set a relative tolerance for Bridge++ instead of eps_CG"))
+    method = get(p, "solver", get(p, "method_CG", normal ? :CG : :BiCGStab))
+    index = findfirst(m -> lowercase(string(m)) == lowercase(string(method)), BridgeFermionAPI.solver_methods)
+    isnothing(index) && throw(ArgumentError("unsupported Bridge++ solver $method"))
+    solver = BridgeFermionAPI.solver_methods[index]
+    field_bc = x isa Union{WilsonFermion_4D_MPILattice,StaggeredFermion_4D_MPILattice} ?
+               x.f.phases : (1, 1, 1, -1)
+    options = (; (key => p[string(key)] for key in
+        (:preconditioner, :inner_solver, :inner_precision, :inner_maxiter,
+         :inner_tolerance, :krylov_dim) if haskey(p, string(key)))...)
+    D = BridgeDiracOperator(U, ctx; fermion=family, solver,
+        mass=family === :Staggered ? p["mass"] : nothing,
+        kappa=family === :Staggered ? nothing : get(p, "κ", get(p, "kappa", nothing)),
+        csw=family === :Clover ? get(p, "cSW", get(p, "csw", 1.5612)) : 0.0,
+        maxiter=get(p, "maxiter", get(p, "MaxCGstep", 1000)),
+        tolerance=get(p, "tolerance", 1e-12),
+        boundary=get(p, "boundarycondition", field_bc), options...)
+    try
+        _check_bridge_spinor(D, x)
+    catch
+        close(D)
+        rethrow()
+    end
+    return normal ? BridgeNormal(D, true) : D
 end

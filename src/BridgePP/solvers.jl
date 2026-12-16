@@ -51,6 +51,7 @@ mutable struct BridgeSolver{C}
     maxiter::Int
     tolerance::Float64
     boundary::NTuple{4,Cint}
+    const options::BridgeFermionAPI.SolverOptions
 end
 
 function BridgeSolver(gauge::BridgeNativeGaugefield; kappa=nothing, mass=nothing, fermion=:Wilson, csw=0.0,
@@ -82,7 +83,7 @@ function BridgeSolver(gauge::BridgeNativeGaugefield; kappa=nothing, mass=nothing
     handle = BridgeFermionAPI.create_solver(ctx, gauge.handle, fermion, csw, something(parameter, 0.0), bc, maxiter, tolerance, opts)
     return BridgeSolver(ctx, handle, fermion, Float64(csw),
                         staggered ? nothing : Float64(kappa), staggered ? Float64(mass) : nothing,
-                        solver, Int(maxiter), Float64(tolerance), Tuple(bc))
+                        solver, Int(maxiter), Float64(tolerance), Tuple(bc), opts)
 end
 
 function BridgeSolver(f::Function, g::BridgeNativeGaugefield; kwargs...)
@@ -131,8 +132,6 @@ function _solver_buffers(s, x::_StandardSpinor, b::_StandardSpinor)
     x.NG == b.NG == (s.fermion === :Staggered ? 1 : 4) || throw(DimensionMismatch("wrong spinor family"))
     return BridgePP.checked_buffer(s.context, x), BridgePP.checked_buffer(s.context, b)
 end
-
-const _BridgeSpinor = Union{BridgeNativeFermion,_StandardSpinor}
 
 function mul!(x::_BridgeSpinor, s::BridgeSolver, b::_BridgeSpinor)
     dst, src = _solver_buffers(s, x, b)
