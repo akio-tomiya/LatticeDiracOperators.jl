@@ -27,7 +27,10 @@ Run failure checks in a separate process.
    Select `cpu`, `qxs`, `qxs-acle` or `gpu` for the intended machine.
    Use the same MPI implementation for the compiler, launcher and MPI.jl.
    On NVIDIA nodes check `OMPI_CXX=nvc++ mpic++ --showme`, `GPU_ARCH`
-   and the device visibility for each local rank.
+   and the device visibility for each local rank. Check GNU ar and
+   the matching OpenACC kernel sources for full-row Wilson and Clover
+   links. If the archive is installed separately, set `BRIDGE_ACCEL_SRC`
+   to the source tree's `src/lib_alt_Accel/BridgeOpenACC/src` directory.
    For a custom compiler, set `BRIDGE_CXX` and `BRIDGE_CXXFLAGS` before
    building the archive or pass `cxx` and `cxxflags` to `Gaugefields.build_bridge`.
    Confirm the compiler settings in `make.inc` before linking the wrapper.
@@ -39,7 +42,7 @@ export OMP_NUM_THREADS=1
 make
 lib="$BUILD_ROOT/$BACKEND/libbridge_ldo.so"
 ldd "$lib"
-nm -D --defined-only "$lib" | grep -E 'bridge_(abi_version|fermion_abi_version|solver_create_fermion|solve_native)'
+nm -D --defined-only "$lib" | grep -E 'bridge_(abi_version|fermion_abi_version|solver_create_fermion|solve_native|fermion_force_udiv|staggered_rational_udiv)'
 make check
 make check-mpi
 ```
@@ -53,7 +56,9 @@ JACC and MPI. Use a fresh process for each test.
 ```sh
 julia ../../examples/bridgepp/wilson_solver.jl "$lib"
 julia ../../test/bridgepp/test_clover.jl "$lib"
+julia ../../test/bridgepp/test_smearing.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_clover.jl "$lib"
+mpirun -n 2 julia ../../test/bridgepp/test_smearing.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_normal.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_parameters.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_hmc.jl "$lib"

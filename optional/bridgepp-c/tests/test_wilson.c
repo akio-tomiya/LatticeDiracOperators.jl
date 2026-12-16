@@ -75,6 +75,48 @@ static double max_error(const double *a, const double *b, int n) {
     return err;
 }
 
+// At unit links the old force must equal -2 TA(B) for the new output B.
+static void check_projection(const double *f, const double *b, int volume) {
+    for (int i = 0; i < 4*volume; ++i, f += 18, b += 18) {
+        double trace = (b[1] + b[9] + b[17])/3;
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                int k = 2*(3*r+c), j = 2*(3*c+r);
+                CHECK(fabs(f[k] + b[k] - b[j]) < 1e-11);
+                CHECK(fabs(f[k+1] + b[k+1] + b[j+1] - (r == c ? 2*trace : 0)) < 1e-11);
+            }
+        }
+    }
+}
+
+static void check_derivatives(BridgeSolver *solver, BridgeGauge *g, const double *x,
+                              size_t bytes, int volume) {
+    double *f = malloc(bytes), *b = malloc(bytes);
+    CHECK(f && b);
+    CHECK(bridge_fermion_force_udiv(solver, b, bytes-1, x) == BRIDGE_INVALID_ARGUMENT);
+    OK(bridge_fermion_force_udiv(solver, b, bytes, x));
+    OK(bridge_fermion_force(solver, f, bytes, x));
+    check_projection(f, b, volume);
+
+    BridgeSolverOptions opts = {.method = BRIDGE_CG};
+    BridgeSolver *staggered = NULL;
+    OK(bridge_solver_create_fermion(&staggered, g, BRIDGE_STAGGERED, 0, 0.6, bc, 500, 1e-12, &opts));
+    const double weights[2] = {0.3, 0.7}, shifts[2] = {0.1, 0.4};
+    double residual;
+    int count;
+    CHECK(bridge_staggered_rational_udiv(staggered, b, bytes-1, x, 2, weights, shifts,
+                                          &residual, &count) == BRIDGE_INVALID_ARGUMENT);
+    OK(bridge_staggered_rational_udiv(staggered, b, bytes, x, 2, weights, shifts,
+                                       &residual, &count));
+    CHECK(residual <= 1e-12);
+    OK(bridge_staggered_rational(staggered, f, bytes, x, 1, 2, 0.0, weights, shifts,
+                                 &residual, &count));
+    check_projection(f, b, volume);
+    OK(bridge_solver_destroy(staggered));
+    free(b);
+    free(f);
+}
+
 int main(int argc, char **argv) {
     CHECK(bridge_abi_version() == BRIDGE_ABI_VERSION);
     CHECK(bridge_fermion_abi_version() == BRIDGE_FERMION_ABI_VERSION);
@@ -170,6 +212,7 @@ int main(int argc, char **argv) {
         size_t spin_bytes = n * sizeof(double);
         CHECK(bridge_gauge_create(&g, raw, spin_bytes) == BRIDGE_INVALID_ARGUMENT);
         OK(bridge_gauge_create(&g, raw, gauge_bytes));
+        if (!hot) check_derivatives(solver, g, x, gauge_bytes, volume);
         OK(bridge_fermion_create(&src, x, spin_bytes));
         OK(bridge_fermion_create(&dst, x, spin_bytes));
         double *restored = malloc(gauge_bytes);

@@ -3,7 +3,7 @@
 include("hmc_common.jl")
 using LinearAlgebra
 
-function common_interface(lib, L=12; device_transfer=false, force_backend=:BridgePP)
+function common_interface(lib, L=12; device_transfer=false, force_backend=:BridgePP, smearing=nothing)
     LatticeDiracOperators.LatticeMatrices.select_device_by_mpi_rank!(MPI.COMM_WORLD)
     U, gauge = hot_plaquette_system(L, 5.5)
     x = Initialize_pseudofermion_fields(U[1], "staggered")
@@ -20,9 +20,10 @@ function common_interface(lib, L=12; device_transfer=false, force_backend=:Bridg
     set_parameters!(D; mass=0.6)
 
     action = FermiAction(D, Dict{String,Any}("Nf" => 2, "force_backend" => force_backend))
-    fermion = PseudofermionMDAction(action, similar(x))
-    refresh_pseudofermion!(fermion, U, x; seed=23, sweep=1)
+    fermion = PseudofermionMDAction(action, similar(x), smearing)
     driver = bridge_md_driver(U, gauge, fermion; steps=50, trajectory_length=1.0)
+    workspace = driver.action_workspace.terms.fermion
+    refresh_pseudofermion!(fermion, U, x; seed=23, sweep=1, workspace)
     p = gaussian_momenta(U; seed=UInt64(42), sweep=1)
     saved = map(similar, U)
     copy_configuration!(saved, U)

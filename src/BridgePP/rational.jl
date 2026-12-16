@@ -1,6 +1,6 @@
 export apply_rational!, set_rational_parameters!
 
-function _bridge_rational!(out, s, b, coeffs; force=false)
+function _bridge_rational!(out, s, b, coeffs; force=false, unprojected=false)
     s.fermion === :Staggered ||
         throw(ArgumentError("Bridge++ rational functions require fermion=:Staggered"))
     if b isa BridgeNativeFermion
@@ -15,7 +15,7 @@ function _bridge_rational!(out, s, b, coeffs; force=false)
         dst = BridgePP.checked_buffer(s.context, out)
     end
     return GC.@preserve out b BridgeFermionAPI.rational!(
-        s.context, bridge_handle(s), dst, src, coeffs, force)
+        s.context, bridge_handle(s), dst, src, coeffs, force; unprojected)
 end
 
 """

@@ -699,19 +699,27 @@ struct BridgeSolver {
         }
     }
 
-    void compute_force(double *out, const double *solution) {
-        prepare_force();
-        std::copy_n(solution, x.ntot(), x.ptr(0));
+    // force_udiv returns the matrix before multiplication by the link and
+    // projection. Preserve it for the chain rule through link smearing.
+    void evaluate_force(const Field& term, bool unprojected) {
 #pragma omp parallel
         {
-            force->force_core(*force_output, x);
+            if (unprojected) force->force_udiv(*force_output, term);
+            else force->force_core(*force_output, term);
         }
+    }
+
+    void compute_force(double *out, const double *solution, bool unprojected) {
+        prepare_force();
+        std::copy_n(solution, x.ntot(), x.ptr(0));
+        evaluate_force(x, unprojected);
         std::copy_n(force_output->ptr(0), force_output->ntot(), out);
     }
 
     int run_rational(double *out, const double *source, bool gradient, int n, double c,
                      const double *weights, const double *shifts, double& diff, int& count,
-                     NativeField *native_out = nullptr, const NativeField *native_in = nullptr) {
+                     NativeField *native_out = nullptr, const NativeField *native_in = nullptr,
+                     bool unprojected = false) {
         retained_shifts = 0;
         if (!native_in) {
             std::copy_n(source, b.ntot(), b.ptr(0));
@@ -779,10 +787,7 @@ struct BridgeSolver {
 #else
             Field& term = solutions[i];
 #endif
-#pragma omp parallel
-            {
-                force->force_core(*force_output, term);
-            }
+            evaluate_force(term, unprojected);
             const double *f = force_output->ptr(0);
             for (int j = 0; j < gauge.ntot(); ++j) out[j] += weights[i] * f[j];
         }
@@ -1024,6 +1029,16 @@ int bridge_staggered_rational(BridgeSolver *s, double *out, size_t bytes, const 
     return s->run_rational(out, source, force, n, c, a, b, *res, *count);
 } catch (...) { return BRIDGE_INTERNAL_ERROR; }
 
+int bridge_staggered_rational_udiv(BridgeSolver *s, double *out, size_t bytes,
+                                    const double *source, int n, const double *a,
+                                    const double *b, double *res, int *count) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(out && source && valid_gauge_size(bytes)) ||
+        !valid_rational(s, 4, n, 0.0, a, b, res, count)) return BRIDGE_INVALID_ARGUMENT;
+    return s->run_rational(out, source, true, n, 0.0, a, b, *res, *count,
+                           nullptr, nullptr, true);
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
 int bridge_staggered_rational_native(BridgeSolver *s, BridgeFermion *out,
                                      const BridgeFermion *source, int retain, int n,
                                      double c, const double *a, const double *b,
@@ -1052,14 +1067,23 @@ int bridge_staggered_even_adjoint(BridgeSolver *s, double *out, const double *b)
     return s->run(out, b, nullptr, nullptr, BridgeSolver::Apply::EvenAdjoint);
 } catch (...) { return BRIDGE_INTERNAL_ERROR; }
 
-int bridge_fermion_force(BridgeSolver *s, double *out, size_t bytes, const double *x) try {
+static int fermion_force(BridgeSolver *s, double *out, size_t bytes,
+                         const double *x, bool unprojected) try {
     if (!active()) return BRIDGE_INVALID_STATE;
     if (!all_ranks(s && out && x && valid_gauge_size(bytes) &&
                    (s->b.nin() == 24 || even_lattice())))
         return BRIDGE_INVALID_ARGUMENT;
-    s->compute_force(out, x);
+    s->compute_force(out, x, unprojected);
     return BRIDGE_OK;
 } catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+int bridge_fermion_force(BridgeSolver *s, double *out, size_t bytes, const double *x) {
+    return fermion_force(s, out, bytes, x, false);
+}
+
+int bridge_fermion_force_udiv(BridgeSolver *s, double *out, size_t bytes, const double *x) {
+    return fermion_force(s, out, bytes, x, true);
+}
 
 int bridge_solve_adjoint(BridgeSolver *s, double *out, const double *b,
                          double *res, int *n) try {

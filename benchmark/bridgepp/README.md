@@ -35,6 +35,27 @@ Each sample uses the slowest rank and includes device synchronization.
 The force measurement includes the gauge upload. It excludes the rest of
 the MD trajectory.
 
+## Two-flavor staggered RHMC with and without stout smearing
+
+```sh
+julia smeared_rhmc.jl "$lib" 12 3
+mpirun -n 2 julia smeared_rhmc.jl "$lib" 12 3
+```
+
+The arguments are the combined library, lattice extent and an odd sample
+count. Use `LDO_REQUIRE_DIRECT=true` to assert CUDA/OpenACC spinor transfers.
+On CPU and QXS the same script uses the standard transfer path.
+
+The two cases use the same hot start, momenta and Gaussian noise with
+mass 0.6 and β = 5.5. The second case applies two stout steps with ρ = 0.08.
+Each trial resets the gauge configuration and refreshes the pseudofermion
+before timing. The first trial warms up compilation. Each remaining row
+reports the case, index, slowest rank time in seconds, ΔH, proposal
+plaquette and maximum solve residual. The median covers a length-one
+MD trajectory with endpoint Hamiltonians, 50 Sexton–Weingarten outer steps
+and eight inner gauge subdivisions. Refresh, the plaquette measurement
+and the Metropolis decision are outside the timing. Each timing repeats the same proposal.
+
 ## Repeated Wilson solves
 
 ```sh

@@ -154,6 +154,29 @@ make check-mpi
   all global extents to be even and local x to be even, or a multiple of 8
   for QXS. Use `bridge_solvers(ctx; fermion=:Clover)` to query the build.
 
+### OpenACC Wilson and Clover links
+
+For GPU builds, keep the matching Bridge++ source tree available during
+wrapper compilation. The source build above already provides it. For a
+prebuilt archive the default is
+`$BRIDGE_BUILD/../src/lib_alt_Accel/BridgeOpenACC/src`. If you installed the
+archive separately, set the path before running Make or the Julia helper.
+
+```sh
+export BRIDGE_ACCEL_SRC=/path/to/BridgePP/src/lib_alt_Accel/BridgeOpenACC/src
+make -j2 wrapper
+```
+
+Use a fresh `BUILD_ROOT` when switching source trees. GNU ar with MRI
+support (`ar -M`) is required. Bridge++ 2.1.3 compiles its OpenACC Wilson
+and Clover kernels with SU(3) third-row reconstruction. nHYP produces
+U(3) links and needs all three rows. The wrapper compiles the full-row
+branch of the original kernels in both precisions. It creates a local
+`wrapper_objects.a` containing the remaining archive members to avoid
+duplicate device symbols. The input archive and source tree are read-only
+inputs. This choice applies to all Wilson and Clover calls in the GPU
+wrapper, including ordinary solves. The staggered kernels are unchanged.
+
 ## 4. Link a C program
 
 Use the selected backend in all paths. If Make found Gaugefields automatically,
@@ -240,6 +263,13 @@ and HMC with Wilson, Wilson-Clover and one-link staggered fermions.
   Gaussian noise for four flavors and `bridge_apply_adjoint` for eight.
   Both paths use full-volume buffers with six doubles per site and require
   even global lattice extents.
+- Rebuild the combined library for [link smearing](bridge.md#link-smearing).
+  `bridge_fermion_force_udiv` returns the unprojected matrix B from
+  `Force::force_udiv`. For a link V the existing projected force is
+  −2 TA(V B). `bridge_staggered_rational_udiv` returns the weighted sum of
+  these matrices for a single multishift solve. Both output buffers use
+  standard Field_G order and contain 72 doubles per local site. Pass the
+  buffer size in bytes. The Julia adapter takes B† before the pullback.
 - The native counterparts `bridge_apply_adjoint_native`,
   `bridge_apply_normal_native` and `bridge_solve_adjoint_native` accept
   distinct spinor handles. For a composed normal solve use

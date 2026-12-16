@@ -13,6 +13,7 @@ two Wilson or Wilson-Clover flavors and one, two, four or eight one-link stagger
 | Convert spinors on the GPU and compute staggered RHMC forces | [Direct GPU transfers](#direct-gpu-transfers) | OpenACC `libbridge_ldo.so` |
 | Reuse native allocations and inspect convergence | [`BridgeSolver`](#reuse-native-fields) | `libbridge_ldo.so` |
 | Solve D†D directly with CG | [`solver=:CG`](#staggered-fields-and-direct-cg) | `libbridge_ldo.so` |
+| Use smeared links in HMC or RHMC | [`PseudofermionMDAction(action, phi, smearing)`](#link-smearing) | `libbridge_ldo.so` |
 | Compute inversions and fermion forces in molecular dynamics | [`BridgePseudofermionMDAction`](#hmc) | `libbridge_ldo.so` |
 
 Package installation and the default tests require no Bridge++ build.
@@ -100,6 +101,11 @@ compatible existing Bridge++ build, only the wrapper needs compilation.
 Supply the directory containing `libbridge.a`, `make.inc` and `include/bridge/`.
 The archive must be compiled with `-fPIC`, MPI, OpenMP, SU(3) and standard
 C++ complex numbers. Keep the same compiler and MPI environment active.
+For OpenACC, also provide the [matching kernel headers](README.md#openacc-wilson-and-clover-links)
+and GNU ar. The default source build supplies the headers. For a separately
+installed archive set `ENV["BRIDGE_ACCEL_SRC"]` to the absolute path of
+`src/lib_alt_Accel/BridgeOpenACC/src` in the corresponding source tree
+before calling the wrapper builder.
 
 ```julia
 using Gaugefields, LatticeDiracOperators
@@ -203,9 +209,10 @@ D's gauge copy from the supplied links. Pass `pf` directly to
 once between trajectories and refresh `pf` before the next trajectory.
 The lower-level calls `gauss_sampling_in_action!`, `sample_pseudofermions!`
 and `evaluate_FermiAction` also accept a Bridge++ action. For the projected
-MD force use `Gaugefields.md_force!` with the provider. Bridge++ supplies
-the projected force, so the raw derivative API `calc_UdSfdU!` is unavailable.
-Smearing is unsupported. See [HMC](#hmc) for the supported flavor counts,
+MD force use `Gaugefields.md_force!` with the provider. The lower-level
+`calc_UdSfdU!(out, action, U, phi)` computes the unprojected link product
+for the supplied U. See [link smearing](#link-smearing) for the chain rule
+and [HMC](#hmc) for the supported flavor counts,
 rational approximations and the alternative adapter for existing Julia actions.
 
 ## Solve on Julia fields
@@ -625,6 +632,81 @@ skips the rational linear combination during force evaluation. Refresh
 and potential evaluation still use the action approximation. Rebuild
 the MD workspace if the boundary phases change.
 
+## Link smearing
+
+Rebuild the [combined library](README.md) and start a new Julia process.
+Use four-dimensional LatticeMatrices gauge links with a nonzero halo.
+For a stand-alone solve, form the links once with `V = smear(U, spec)`
+and pass V to `BridgeDiracOperator` or `set_gauge!(D, V)`.
+
+For HMC, pass the smearing as the third argument to
+`PseudofermionMDAction`. The MD driver must receive the original U.
+This example uses the context, links and noise field from the
+[common interface](#common-julia-interface) before closing the context.
+
+```julia
+spec = StoutSmearing(rho=0.08, iterations=2)
+D = BridgeDiracOperator(U, ctx; fermion=:Staggered, mass=0.6,
+                         device_transfer=true)
+action = FermiAction(D, Dict{String,Any}("Nf"=>2, "force_backend"=>:JACC))
+pf = PseudofermionMDAction(action, similar(x), spec)
+work = Gaugefields.md_action_workspace(pf, U)
+refresh_pseudofermion!(pf, U, x; seed=23, sweep=1, workspace=work)
+value = Gaugefields.md_potential(pf, U, work)
+force = gauge_momenta(U)
+Gaugefields.md_force!(force, pf, U, work)
+close(D)
+```
+
+The optional `workspace` argument reuses the smearing cache for refresh.
+For a driver with `MDActionSet(; gauge, fermion=pf)`, use
+`driver.action_workspace.terms.fermion`. Keep the same smearing parameters
+on every rank. Changing the specification requires a new provider and
+workspace and a fresh pseudofermion. Each evaluation recomputes V from the
+current U. The borrowed operator retains its last uploaded links. Call
+`set_gauge!(D, U)` to use the thin links again outside the trajectory.
+
+| Specification | Link map |
+| --- | --- |
+| `StoutSmearing(rho=0.08, iterations=2)` | Two stout steps |
+| `HEXSmearing()` | HEX |
+| `NHYPSmearing()` | Normalized HYP |
+| `APESmearing(projection=:polar)` | APE with polar projection |
+| `HYPSmearing(projection=:polar)` | HYP with polar projection |
+
+nHYP preserves a U(3) phase. The GPU wrapper instantiates the full-row
+Bridge++ Wilson and Clover kernels so this phase survives. Rebuild older
+libraries before using nHYP, even for stand-alone solves.
+
+The default APE and HYP projection (`:max_retr`) supports forward
+smearing only. For the polar projection the derivative assumes the
+determinant phase remains away from its branch cut.
+
+The provider replaces all links in the fermion operator, including the
+clover term. It leaves the gauge action and the integration variables
+unchanged. For Wilson, Wilson-Clover and all supported staggered flavor
+counts the default force path takes B from Bridge++ `force_udiv` on V.
+The Julia link cotangent is B†. `calc_UdSfdU!(out, action, V, phi)`
+returns V B for the lower-level Julia action interface.
+
+For one or two staggered flavors, `"force_backend"=>:JACC` computes the
+cotangent on the Julia backend using the native multishift solutions.
+Both paths sum the weighted derivatives before one call to
+`link_smear_pullback!`. With the resulting thin-link cotangent G, the
+integrator receives −TA(U G†), where TA is the traceless anti-Hermitian
+projection. Gaugefields and LatticeMatrices run the forward and reverse
+steps on the configured JACC backend with MPI halo exchange. Uploading
+the smeared gauge field to Bridge++ still passes through host memory.
+
+Run the [full example](../../examples/bridgepp/smeared_rhmc.jl) from the
+repository root. It uses the same preliminary thin-link solve as the common
+example, followed by a two-step stout RHMC proposal and a Metropolis test.
+
+```sh
+julia examples/bridgepp/smeared_rhmc.jl "$lib" 12
+mpirun -n 2 julia examples/bridgepp/smeared_rhmc.jl "$lib" 12
+```
+
 ## HMC
 
 ### Wilson and Wilson-Clover
@@ -666,7 +748,7 @@ All four global extents must be even. For four flavors, Bridge++ forms
 ϕ = (1 + ε) D†η / 2, where ε is +1 on even sites and −1 on odd sites.
 For eight flavors it uses ϕ = D†η on all sites. The choice of sites sets
 the flavor count independently of solver preconditioning. Both examples
-use direct CG on the full D†D system. HISQ and smearing remain outside
+use direct CG on the full D†D system. HISQ remains outside
 the Bridge++ interface.
 
 For one or two flavors RHMC uses a separate multishift CG on the full

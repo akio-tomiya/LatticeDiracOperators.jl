@@ -23,6 +23,11 @@
 - Add optional direct CUDA/OpenACC spinor transfers and a JACC force
   for one- and two-flavor staggered RHMC. Rebuild the combined wrapper
   to use the new C entry points.
+- Support stout, HEX, nHYP and polar APE/HYP in Bridge++ HMC and RHMC
+  via Gaugefields link pullbacks. Expose unprojected Bridge++ derivatives
+  and implement `calc_UdSfdU!` for Bridge++ actions.
+- Preserve the U(3) phase of nHYP links in OpenACC Wilson and Clover
+  kernels. GPU wrapper builds need the [matching kernel headers](optional/bridgepp-c/README.md#openacc-wilson-and-clover-links).
 - Add `set_parameters!` and `set_solver_parameters!` to standard Julia
   operators and Bridge++ wrappers. Add `apply_rational!` and
   `set_rational_parameters!` for the Bridge++ staggered path.

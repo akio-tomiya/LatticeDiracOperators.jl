@@ -11,6 +11,8 @@ BRIDGE_FERMION_1 {
     bridge_apply_adjoint;
     bridge_apply_normal;
     bridge_fermion_force;
+    bridge_fermion_force_udiv;
+    bridge_staggered_rational_udiv;
     bridge_fermion_write;
     bridge_fermion_read;
     bridge_fermion_destroy;

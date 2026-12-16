@@ -8,7 +8,7 @@ end
 
 function FermiAction(D::BridgeDiracOperator, parameters; covneuralnet=nothing)
     bridge_handle(D.solver)
-    isnothing(covneuralnet) || throw(ArgumentError("Bridge++ actions require unsmeared links"))
+    isnothing(covneuralnet) || throw(ArgumentError("pass a link smearing to PseudofermionMDAction(action, phi, smearing)"))
     stag = D.solver.fermion === :Staggered
     nf = get(parameters, "Nf", stag ? nothing : 2)
     backend = get(parameters, "force_backend", :BridgePP)
@@ -34,8 +34,7 @@ function FermiAction(D::BridgeDiracOperator, parameters; covneuralnet=nothing)
 end
 
 function PseudofermionMDAction(action::BridgeFermiAction, phi, smearing)
-    isnothing(smearing) || throw(ArgumentError("Bridge++ actions require unsmeared links"))
-    pf = PseudofermionMDAction{typeof(action),typeof(phi),Nothing}(action, phi, nothing)
+    pf = PseudofermionMDAction{typeof(action),typeof(phi),typeof(smearing)}(action, phi, smearing)
     return BridgePseudofermionMDAction(pf, nothing, action.diracoperator.solver)
 end
 
@@ -54,7 +53,14 @@ function evaluate_FermiAction(action::BridgeFermiAction, U, phi::Union{_JuliaSpi
     return md_potential(pf, U, md_action_workspace(pf, U))
 end
 
-function calc_UdSfdU!(out::Vector{<:Gaugefields.AbstractGaugefields}, ::BridgeFermiAction,
+function calc_UdSfdU!(out::Vector{<:Gaugefields.AbstractGaugefields}, action::BridgeFermiAction,
                       U::Vector{<:Gaugefields.AbstractGaugefields}, phi::Union{_JuliaSpinor,BridgeNativeFermion})
-    throw(ArgumentError("Bridge++ returns a projected force. Use md_force! with PseudofermionMDAction"))
+    pf = PseudofermionMDAction(action, phi)
+    w = md_action_workspace(pf, U)
+    _bridge_link_derivative!(pf, U, w)
+    for mu in eachindex(out, U)
+        mul!(out[mu], U[mu], w.derivative[mu]')
+    end
+    set_wing_U!(out)
+    return nothing
 end

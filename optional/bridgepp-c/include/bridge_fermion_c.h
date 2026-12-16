@@ -70,6 +70,10 @@ int bridge_staggered_even_adjoint(BridgeSolver *solver, double *out, const doubl
    and uses an even source for Nf=4 or a full source for Nf=8.
    The output uses the standard Field_G order. */
 int bridge_fermion_force(BridgeSolver *solver, double *out, size_t bytes, const double *x);
+/* Unprojected Bridge++ force_udiv matrix B in standard Field_G order.
+   bridge_fermion_force returns -2 TA(V B) for the current links V.
+   Use B^dagger for the Julia link pullback before projecting at the thin links. */
+int bridge_fermion_force_udiv(BridgeSolver *solver, double *out, size_t bytes, const double *x);
 /* Both bridge_solve and bridge_solve_native call Bridge++ directly.
    WARNING: standard CPU solvers in Bridge++ 2.1.3 call exit(EXIT_FAILURE)
    on iteration exhaustion, terminating the caller without returning a status.
@@ -147,6 +151,13 @@ int bridge_staggered_rational(BridgeSolver *solver, double *out, size_t out_byte
                               const double *source, int force, int n, double c,
                               const double *a, const double *b,
                               double *relative_residual, int *nconv);
+
+/* Sum the unprojected force_udiv matrices with residues a after one
+   multishift solve. The constant term has zero derivative. Same shifts,
+   residual, iteration limits and output size as the force=1 call above. */
+int bridge_staggered_rational_udiv(BridgeSolver *solver, double *out, size_t out_bytes,
+                                   const double *source, int n, const double *a,
+                                   const double *b, double *relative_residual, int *nconv);
 
 /* Same shifts and convergence contract. With retain=0 write a native
    combination. With retain=1 pass out=NULL and copy individual solutions

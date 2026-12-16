@@ -79,10 +79,11 @@ function set_solver_gauge!(ctx, solver, gauge)
     check_status(rc, :bridge_solver_set_gauge_native)
 end
 
-function fermion_force!(ctx, solver, force, x)
-    rc = ccall(symbol(ctx, :bridge_fermion_force), Cint,
+function fermion_force!(ctx, solver, force, x; unprojected=false)
+    name = unprojected ? :bridge_fermion_force_udiv : :bridge_fermion_force
+    rc = ccall(symbol(ctx, name), Cint,
                (Ptr{Cvoid}, Ptr{ComplexF64}, Csize_t, Ptr{ComplexF64}), solver, force, sizeof(force), x)
-    check_status(rc, :bridge_fermion_force)
+    check_status(rc, name)
 end
 
 function apply_operator!(ctx, solver, dst, src, name=dst isa Ptr ? :bridge_apply_native : :bridge_apply)
@@ -132,10 +133,15 @@ function sorted_coefficients(coeffs)
     return n, a, b
 end
 
-function rational!(ctx, handle, out, source, coeffs, force)
+function rational!(ctx, handle, out, source, coeffs, force; unprojected=false)
     n, a, b = sorted_coefficients(coeffs)
     residual, nconv = Ref{Cdouble}(), Ref{Cint}()
-    rc = if source isa Ptr
+    rc = if unprojected
+        ccall(symbol(ctx, :bridge_staggered_rational_udiv), Cint,
+            (Ptr{Cvoid}, Ptr{ComplexF64}, Csize_t, Ptr{ComplexF64}, Cint,
+             Ptr{Cdouble}, Ptr{Cdouble}, Ref{Cdouble}, Ref{Cint}),
+            handle, out, sizeof(out), source, count_arg(n), a, b, residual, nconv)
+    elseif source isa Ptr
         ccall(symbol(ctx, :bridge_staggered_rational_native), Cint,
             (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Cint, Cint, Cdouble,
              Ptr{Cdouble}, Ptr{Cdouble}, Ref{Cdouble}, Ref{Cint}),

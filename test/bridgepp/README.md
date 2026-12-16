@@ -18,6 +18,8 @@ julia test_parity.jl "$lib"
 julia test_device.jl "$lib"
 julia test_hmc.jl "$lib"
 julia test_staggered_hmc.jl "$lib"
+julia test_smearing.jl "$lib"
+julia test_smeared_hmc.jl "$lib"
 julia test_normal.jl "$lib"
 julia test_parameters.jl "$lib"
 mpirun -n 2 julia test_julia_wilson.jl "$lib"
@@ -28,6 +30,8 @@ mpirun -n 2 julia test_parity.jl "$lib"
 mpirun -n 2 julia test_device.jl "$lib"
 mpirun -n 2 julia test_hmc.jl "$lib"
 mpirun -n 2 julia test_staggered_hmc.jl "$lib"
+mpirun -n 2 julia test_smearing.jl "$lib"
+mpirun -n 2 julia test_smeared_hmc.jl "$lib"
 mpirun -n 2 julia test_normal.jl "$lib"
 mpirun -n 2 julia test_parameters.jl "$lib"
 ```
@@ -56,6 +60,15 @@ standard storage as well. Set `LDO_REQUIRE_DIRECT=true` with the CUDA
 JACC backend and OpenACC library to require direct GPU conversion on
 every rank. The staggered HMC test also checks the JACC force, Hamiltonian
 and reversibility for one- and two-flavor RHMC.
+
+Rebuild the wrapper before running the two smearing tests.
+`test_smearing.jl` differentiates the MD action along a random momentum,
+keeping the pseudofermion fixed. It checks all five link smearings for
+Wilson, Wilson-Clover and two-flavor staggered RHMC. Two stout steps also
+exercise staggered flavors 1, 4 and 8. The RHMC test compares the JACC
+derivative against the unprojected Bridge++ derivative after pullback.
+`test_smeared_hmc.jl` checks the two-flavor trajectory against the Julia
+staggered action and integrates backwards to test reversibility.
 
 The parity test checks dictionary construction, independent link updates,
 native complex vector operations, rank-local indexing and all three native

@@ -35,6 +35,10 @@ using Libdl: dlopen, dlsym, RTLD_LAZY, RTLD_LOCAL, RTLD_NODELETE
             @test lib == realpath(joinpath(root, string(backend), name))
             dlopen(lib, RTLD_LAZY | RTLD_LOCAL | RTLD_NODELETE) do handle
                 @test ccall(dlsym(handle, symbol), Cint, ()) == abi
+                if pkg === LatticeDiracOperators
+                    @test dlsym(handle, :bridge_fermion_force_udiv) != C_NULL
+                    @test dlsym(handle, :bridge_staggered_rational_udiv) != C_NULL
+                end
             end
         end
         @test mtime.(inputs) == getproperty.(before, :mtime)
