@@ -188,7 +188,7 @@ end
 include("./MobiusDomainwallFermion_5d.jl")
 include("./MobiusDomainwallFermion_MPILattice_compat.jl")
 
-struct MobiusDomainwall_Dirac_operator{Dim,T,fermion,wilsonfermion,Dw} <:
+mutable struct MobiusDomainwall_Dirac_operator{Dim,T,fermion,wilsonfermion,Dw} <:
        Dirac_operator{Dim} where {T<:AbstractGaugefields}
     U::Array{T,1}
     D5DW::Union{D5DW_MobiusDomainwall_operator{Dim,T,fermion,wilsonfermion,Dw},

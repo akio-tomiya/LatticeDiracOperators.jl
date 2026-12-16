@@ -5,7 +5,7 @@ include("./deprecated/WilsoncloverFermion.jl")
 
 abstract type Wilson_Dirac_operators{Dim} <: Dirac_operator{Dim} end
 
-struct Wilson_Dirac_operator{Dim,T,fermion} <:
+mutable struct Wilson_Dirac_operator{Dim,T,fermion} <:
        Wilson_Dirac_operators{Dim} where {T<:AbstractGaugefields}
     U::Array{T,1}
     boundarycondition::Vector{Int8}

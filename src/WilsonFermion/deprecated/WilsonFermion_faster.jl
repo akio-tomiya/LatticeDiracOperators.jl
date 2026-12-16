@@ -31,7 +31,7 @@ function Wilson_Dirac_1storder_operator(
     )
 end
 
-struct Wilson_Dirac_operator_faster{Dim,T,fermion} <:
+mutable struct Wilson_Dirac_operator_faster{Dim,T,fermion} <:
        Wilson_Dirac_operators{Dim} where {T<:AbstractGaugefields}
     U::Array{T,1}
     D::Vector{Wilson_Dirac_1storder_operator{Dim,T,fermion}}

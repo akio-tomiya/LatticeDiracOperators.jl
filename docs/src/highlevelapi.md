@@ -129,3 +129,52 @@ action = GeneralFermionAction(
 `numtemp` is the number of callback work fields passed from the preallocated
 pools. `num`, `numg`, and `numcg` size the fermion, gauge, and solver pools.
 Increase them when a callback or nested action borrows more temporaries.
+
+## Update an operator
+
+Call `set_parameters!` between operations. Apply the same update on each MPI
+rank. The Julia object retains its gauge links. Adjoints and normal operators
+that refer to it observe changes on the next call.
+
+```julia
+import JACC
+JACC.@init_backend
+using LatticeDiracOperators, Gaugefields, LinearAlgebra
+U = gauge_configuration((4,4,4,4); start=:hot, seed=31)
+x = Initialize_pseudofermion_fields(U[1], "staggered")
+gauss_distribution_fermion!(x; seed=23)
+y = similar(x)
+D = Dirac_operator(U, x, Dict("Dirac_operator" => "staggered", "mass" => 0.1))
+for m in (0.1, 0.2, 0.3)
+    set_parameters!(D; mass=m)
+    mul!(y, D, x)
+    @show m real(dot(y, y))
+end
+set_solver_parameters!(D; tolerance=1e-10, maxiter=2000)
+```
+
+| Standard Julia operator | Physical parameters |
+| --- | --- |
+| Staggered | `mass`, `boundary` |
+| HISQ | `mass`, `naik_epsilon`, `boundary` |
+| Wilson | `kappa` (or `κ`), `boundary` |
+| Wilson-Clover | `kappa`, `csw` (or `cSW`), `boundary` |
+| Domainwall and MobiusDomainwall | `mass`, `M`, `b`, `c`. Keep `b=c=1` for Shamir |
+| GeneralizedDomainwall | `mass`, `M`, `as`, `bs`, `cs`. Keep the length equal to L5 |
+
+For example, `set_parameters!(D; kappa=0.11, csw=1.24)` updates a Clover
+operator. Domain-wall updates keep the Pauli–Villars mass at one and refresh
+the generalized even-odd blocks when enabled. Reacquire inner kernels such
+as `D.D5DW` after changing the parent. A separate operator constructed by
+calling `D(U)` keeps its previous scalar parameters.
+
+A change such as `set_parameters!(D; boundary=(1,1,1,1))` replaces the
+four-dimensional scratch fields. Create matching source and destination
+fields with `similar(x; boundarycondition=(1,1,1,1))`. Recreate actions that
+own fields with the old phases. Never change physical parameters during
+a trajectory. Refresh the pseudofermions before the next trajectory.
+
+For Julia solvers, `tolerance` sets the absolute residual norm threshold.
+To specify its square use `set_solver_parameters!(D; eps_CG=1e-20, MaxCGstep=2000)`.
+Bridge++ uses relative residuals. Its optional wrapper has separate build
+instructions and examples in the Bridge++ guide in `optional/bridgepp-c`.

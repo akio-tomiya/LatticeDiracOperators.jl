@@ -37,6 +37,8 @@ export Enzyme_derivative!
 
 
 include("Diracoperators.jl")
+import .Dirac_operators: set_parameters!, set_solver_parameters!
+export set_parameters!, set_solver_parameters!
 include("./SakuraiSugiura/SSmodule.jl")
 
 

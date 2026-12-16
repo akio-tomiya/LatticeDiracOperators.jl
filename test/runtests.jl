@@ -7,6 +7,7 @@ import LatticeMatrices
 @testset "LatticeDiracOperators.jl" begin
 
     include("public_api.jl")
+    include("operator_parameters.jl")
     include("bridge_fermions.jl")
     include("sparsematrix.jl")
     test_sparsematrix()

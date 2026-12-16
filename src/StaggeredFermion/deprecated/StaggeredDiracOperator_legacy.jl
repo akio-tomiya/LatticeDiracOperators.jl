@@ -1,4 +1,4 @@
-struct Staggered_Dirac_operator{Dim,T,fermion} <:
+mutable struct Staggered_Dirac_operator{Dim,T,fermion} <:
        Staggered_Dirac_operators{Dim} where {T<:AbstractGaugefields}
     U::Array{T,1}
     boundarycondition::Vector{Int8}
