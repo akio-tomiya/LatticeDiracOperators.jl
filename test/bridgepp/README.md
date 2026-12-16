@@ -15,6 +15,7 @@ julia test_julia.jl "$lib"
 julia test_clover.jl "$lib"
 julia test_operators.jl "$lib"
 julia test_parity.jl "$lib"
+julia test_device.jl "$lib"
 julia test_hmc.jl "$lib"
 julia test_staggered_hmc.jl "$lib"
 julia test_normal.jl "$lib"
@@ -24,6 +25,7 @@ mpirun -n 2 julia test_julia.jl "$lib"
 mpirun -n 2 julia test_clover.jl "$lib"
 mpirun -n 2 julia test_operators.jl "$lib"
 mpirun -n 2 julia test_parity.jl "$lib"
+mpirun -n 2 julia test_device.jl "$lib"
 mpirun -n 2 julia test_hmc.jl "$lib"
 mpirun -n 2 julia test_staggered_hmc.jl "$lib"
 mpirun -n 2 julia test_normal.jl "$lib"
@@ -47,6 +49,13 @@ solver selection and resource lifetimes. On QXS and OpenACC the tests
 also exercise recoverable iteration exhaustion. On standard CPU,
 Bridge++ 2.1.3 terminates the process in this case. The wrapper's
 `make check` verifies that behavior in an isolated process.
+
+The device test exercises the optional transfer path and compares the
+JACC force with the original Bridge++ force. It runs on CPU and QXS via
+standard storage as well. Set `LDO_REQUIRE_DIRECT=true` with the CUDA
+JACC backend and OpenACC library to require direct GPU conversion on
+every rank. The staggered HMC test also checks the JACC force, Hamiltonian
+and reversibility for one- and two-flavor RHMC.
 
 The parity test checks dictionary construction, independent link updates,
 native complex vector operations, rank-local indexing and all three native

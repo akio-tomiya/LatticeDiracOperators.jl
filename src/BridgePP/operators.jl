@@ -10,13 +10,33 @@ of [`BridgeSolver`](@ref). Use `set_gauge!(D, U)` after updating the links.
 For Staggered pass `fermion=:Staggered, mass=...` instead of `kappa`.
 For direct CG pass `solver=:CG` and solve with `solve_DinvX!(x, D' * D, b)`.
 Use one operator per simultaneous call. Close D before closing ctx.
+With `device_transfer=true`, CUDA spinors on matching OpenACC devices and
+rank layouts use JACC conversion in device memory. Other combinations
+use standard host buffers. Rebuild the optional wrapper before enabling it.
 Standard CPU solvers in Bridge++ 2.1.3 can terminate Julia on nonconvergence.
 """
-struct BridgeDiracOperator{S,F} <: Dirac_operator{4}
+struct BridgeDiracOperator{S,F,N} <: Dirac_operator{4}
     solver::S
     source::F
     solution::F
     work::F
+    device_transfer::Bool
+    native::Vector{N}
+end
+
+function _bridge_operator(s, b, x, tmp, device_transfer)
+    family = b.NG == 1 ? :Staggered : :Wilson
+    native = BridgeNativeFermion{family,typeof(s.context)}[]
+    return BridgeDiracOperator(s, b, x, tmp, device_transfer, native)
+end
+
+# Lazily allocated, owned by D and independent of solver handle replacement.
+function _native_buffers(D)
+    bridge_handle(D.solver)
+    while length(D.native) < 3
+        push!(D.native, _native_spinor(D.solver.context, D.source.NG))
+    end
+    return D.native
 end
 
 function BridgeDiracOperator(U, ctx::BridgeContext; kwargs...)
@@ -25,12 +45,13 @@ function BridgeDiracOperator(U, ctx::BridgeContext; kwargs...)
     end
 end
 
-function BridgeDiracOperator(links::BridgeNativeGaugefield; kwargs...)
+function BridgeDiracOperator(links::BridgeNativeGaugefield; device_transfer::Bool=false, kwargs...)
     ctx = links.context
+    _bridge_collective_choice(ctx, device_transfer, "device_transfer")
     ns = get(kwargs, :fermion, :Wilson) === :Staggered ? 1 : 4
     b = bridge_fermion(Array{ComplexF64}(undef, 3, ns, ctx.PN...); ctx.PEs, ctx.comm)
     x, tmp = similar(b), similar(b)
-    return BridgeDiracOperator(BridgeSolver(links; kwargs...), b, x, tmp)
+    return _bridge_operator(BridgeSolver(links; kwargs...), b, x, tmp, device_transfer)
 end
 
 BridgeDiracOperator(f::Function, U, ctx::BridgeContext; kwargs...) =
@@ -69,7 +90,11 @@ function Base.:*(A::BridgeAdjoint, D::BridgeDiracOperator)
 end
 
 Base.isopen(A::_BridgeOperator) = isopen(_bridge_parent(A).solver)
-Base.close(D::BridgeDiracOperator) = close(D.solver)
+function Base.close(D::BridgeDiracOperator)
+    foreach(close, D.native)
+    empty!(D.native)
+    close(D.solver)
+end
 function Base.size(D::BridgeDiracOperator)
     n = 3 * D.source.NG * prod(D.solver.context.PN .* D.solver.context.PEs)
     return (n, n)
@@ -111,7 +136,22 @@ end
 function _bridge_prepare!(D, x, b)
     _check_bridge_spinor(D, x)
     _check_bridge_spinor(D, b)
+    if D.device_transfer
+        src, dst = _native_buffers(D)
+        _stage_native!(D, src, b, true)
+        return dst, src
+    end
     substitute_fermion!(D.source, b)
+    return D.solution, D.source
+end
+
+function _bridge_finish!(D, field, dst)
+    if dst isa BridgeNativeFermion
+        _stage_native!(D, dst, field, false)
+    else
+        substitute_fermion!(field, dst)
+    end
+    return field
 end
 
 # The standard-buffer C API supports aliasing. Only private buffers are mutated.
@@ -174,7 +214,8 @@ end
 function _bridge_solve!(out, A::BridgeNormal, b)
     D = A.dirac
     D.solver.method === :CG && return _bridge_checked_solve!(out, D, b)
-    return _solve_product!(out, A, b, D.work)
+    w = b isa BridgeNativeFermion ? _native_buffers(D)[3] : D.work
+    return _solve_product!(out, A, b, w)
 end
 
 # The native C path bypasses the Julia spinor staging buffers.
@@ -188,16 +229,15 @@ solve_DinvX!(x::BridgeNativeFermion, D::BridgeDiracOperator, b::BridgeNativeFerm
 for Op in (BridgeDiracOperator, BridgeAdjoint, BridgeNormal)
     @eval function mul!(y::_JuliaSpinor{NC}, A::$Op, x::_JuliaSpinor{NC}) where {NC}
         D = _bridge_parent(A)
-        _bridge_prepare!(D, y, x)
-        _bridge_apply!(D.solution, A, D.source)
-        substitute_fermion!(y, D.solution)
-        return y
+        dst, src = _bridge_prepare!(D, y, x)
+        _bridge_apply!(dst, A, src)
+        return _bridge_finish!(D, y, dst)
     end
     @eval function solve_DinvX!(x::_JuliaSpinor{NC}, A::$Op, b::_JuliaSpinor{NC}) where {NC}
         D = _bridge_parent(A)
-        _bridge_prepare!(D, x, b)
-        result = _bridge_solve!(D.solution, A, D.source)
-        substitute_fermion!(x, D.solution)
+        dst, src = _bridge_prepare!(D, x, b)
+        result = _bridge_solve!(dst, A, src)
+        _bridge_finish!(D, x, dst)
         return result
     end
 end
@@ -211,12 +251,7 @@ function solve_DinvX!(x::BridgeNativeFermion, A::BridgeNormal, b::BridgeNativeFe
     D = A.dirac
     D.solver.method === :CG && return _bridge_checked_solve!(x, D, b)
     _solver_buffers(D.solver, x, b)
-    w = similar(b)
-    try
-        return _solve_product!(x, A, b, w)
-    finally
-        close(w)
-    end
+    return _solve_product!(x, A, b, _native_buffers(D)[3])
 end
 
 function _bridge_batch(f, xs, A, bs, solver)
@@ -269,7 +304,7 @@ function (D::BridgeDiracOperator)(links::BridgeNativeGaugefield)
         something(s.mass, s.kappa), collect(s.boundary), s.maxiter, s.tolerance, s.options)
     solver = BridgeSolver(s.context, handle, s.fermion, s.csw, s.kappa, s.mass,
                           s.method, s.maxiter, s.tolerance, s.boundary, s.options)
-    return BridgeDiracOperator(solver, b, x, tmp)
+    return _bridge_operator(solver, b, x, tmp, D.device_transfer)
 end
 
 function (D::BridgeDiracOperator)(U)
@@ -308,6 +343,7 @@ function Dirac_operators._bridge_dirac_operator(U, x, p; normal=false)
         (:preconditioner, :inner_solver, :inner_precision, :inner_maxiter,
          :inner_tolerance, :krylov_dim) if haskey(p, string(key)))...)
     D = BridgeDiracOperator(U, ctx; fermion=family, solver,
+        device_transfer=get(p, "device_transfer", false),
         mass=family === :Staggered ? p["mass"] : nothing,
         kappa=family === :Staggered ? nothing : get(p, "κ", get(p, "kappa", nothing)),
         csw=family === :Clover ? get(p, "cSW", get(p, "csw", 1.5612)) : 0.0,

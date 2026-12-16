@@ -1,6 +1,10 @@
 BRIDGE_FERMION_1 {
   global:
     bridge_fermion_abi_version;
+    bridge_fermion_device_view;
+    bridge_fermion_allocate;
+    bridge_staggered_rational_native;
+    bridge_staggered_shift_copy;
     bridge_fermion_create;
     bridge_staggered_create;
     bridge_staggered_even_adjoint;

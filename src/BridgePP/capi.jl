@@ -15,6 +15,16 @@ function create_fermion(ctx, data)
     return out[]
 end
 
+function allocate_fermion(ctx, spins)
+    require_fermions(ctx)
+    out = Ref{Ptr{Cvoid}}(C_NULL)
+    rc = ccall(symbol(ctx, :bridge_fermion_allocate), Cint,
+        (Ref{Ptr{Cvoid}}, Cint), out, spins)
+    check_status(rc, :bridge_fermion_allocate)
+    ctx.handles += 1
+    return out[]
+end
+
 function destroy_fermion(ctx, handle)
     rc = ccall(symbol(ctx, :bridge_fermion_destroy), Cint, (Ptr{Cvoid},), handle)
     check_status(rc, :bridge_fermion_destroy)
@@ -110,7 +120,7 @@ function set_parameters!(ctx, handle, parameter, csw, bc, maxiter, tolerance)
     return ptr[]
 end
 
-function rational!(ctx, handle, out, source, coeffs, force)
+function sorted_coefficients(coeffs)
     n = coeffs.n
     a, b = coeffs.α, coeffs.β
     if length(a) != n || length(b) != n
@@ -119,15 +129,44 @@ function rational!(ctx, handle, out, source, coeffs, force)
         order = sortperm(b)
         a, b = a[order], b[order]
     end
+    return n, a, b
+end
+
+function rational!(ctx, handle, out, source, coeffs, force)
+    n, a, b = sorted_coefficients(coeffs)
     residual, nconv = Ref{Cdouble}(), Ref{Cint}()
-    rc = ccall(symbol(ctx, :bridge_staggered_rational), Cint,
-        (Ptr{Cvoid}, Ptr{ComplexF64}, Csize_t, Ptr{ComplexF64}, Cint, Cint, Cdouble,
-         Ptr{Cdouble}, Ptr{Cdouble}, Ref{Cdouble}, Ref{Cint}),
-        handle, out, sizeof(out), source, force, count_arg(n), coeffs.α0, a, b, residual, nconv)
+    rc = if source isa Ptr
+        ccall(symbol(ctx, :bridge_staggered_rational_native), Cint,
+            (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Cint, Cint, Cdouble,
+             Ptr{Cdouble}, Ptr{Cdouble}, Ref{Cdouble}, Ref{Cint}),
+            handle, out, source, force, count_arg(n), coeffs.α0, a, b, residual, nconv)
+    else
+        ccall(symbol(ctx, :bridge_staggered_rational), Cint,
+            (Ptr{Cvoid}, Ptr{ComplexF64}, Csize_t, Ptr{ComplexF64}, Cint, Cint, Cdouble,
+             Ptr{Cdouble}, Ptr{Cdouble}, Ref{Cdouble}, Ref{Cint}),
+            handle, out, sizeof(out), source, force, count_arg(n), coeffs.α0, a, b, residual, nconv)
+    end
     rc == 1 && throw(ArgumentError("expected consistent finite coefficients and distinct positive shifts on all ranks"))
     rc == 3 && error("Bridge++ multishift CG failed the true residual check: $(residual[])")
     check_status(rc, :bridge_staggered_rational)
     return (; converged=true, residual=residual[], nconv=Int(nconv[]))
+end
+
+function shift_copy!(ctx, solver, out, i)
+    rc = ccall(symbol(ctx, :bridge_staggered_shift_copy), Cint,
+        (Ptr{Cvoid}, Ptr{Cvoid}, Cint), solver, out, i-1)
+    check_status(rc, :bridge_staggered_shift_copy)
+end
+
+function device_view(ctx, handle)
+    ptr = Ref{Ptr{Cdouble}}()
+    device, width, volume, components = ntuple(_ -> Ref{Cint}(), 4)
+    rc = ccall(symbol(ctx, :bridge_fermion_device_view), Cint,
+        (Ptr{Cvoid}, Ref{Ptr{Cdouble}}, Ref{Cint}, Ref{Cint}, Ref{Cint}, Ref{Cint}),
+        handle, ptr, device, width, volume, components)
+    check_status(rc, :bridge_fermion_device_view)
+    return (; ptr=ptr[], device=Int(device[]), width=Int(width[]),
+            volume=Int(volume[]), components=Int(components[]))
 end
 
 function element!(ctx, x, i, value, write)

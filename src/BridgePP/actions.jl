@@ -2,6 +2,7 @@
 struct BridgeFermiAction{D,F} <: FermiAction{4,D,F,BridgeNativeGaugefield}
     diracoperator::D
     Nf::Int
+    force_backend::Symbol
     rational::Union{Nothing,_BridgeRHMC}
 end
 
@@ -10,6 +11,10 @@ function FermiAction(D::BridgeDiracOperator, parameters; covneuralnet=nothing)
     isnothing(covneuralnet) || throw(ArgumentError("Bridge++ actions require unsmeared links"))
     stag = D.solver.fermion === :Staggered
     nf = get(parameters, "Nf", stag ? nothing : 2)
+    backend = get(parameters, "force_backend", :BridgePP)
+    code = backend === :BridgePP ? 0 : backend === :JACC ? 1 : 2
+    flavors = nf isa Integer && nf in (1, 2, 4, 8) ? Int(nf) : 0
+    _bridge_collective_choice(D.solver.context, 3*flavors + code, "flavor count or force backend")
     nf isa Integer || throw(ArgumentError("expected an integer flavor count Nf"))
     if stag
         nf in (1, 2, 4, 8) || throw(ArgumentError("set staggered Nf to 1, 2, 4 or 8"))
@@ -18,10 +23,14 @@ function FermiAction(D::BridgeDiracOperator, parameters; covneuralnet=nothing)
     else
         nf == 2 || throw(ArgumentError("Wilson and Wilson-Clover require Nf=2"))
     end
+    backend in (:BridgePP, :JACC) || throw(ArgumentError("expected force_backend=:BridgePP or :JACC"))
+    if backend === :JACC && !(stag && nf in (1, 2))
+        throw(ArgumentError("the JACC force requires one- or two-flavor staggered RHMC"))
+    end
     rational = if stag && nf in (1, 2)
         _BridgeRHMC(Rhmc.RHMC(nf//16; n=15), Rhmc.RHMC(nf//8; n=10), 0.0004, 64.0, 42)
     end
-    return BridgeFermiAction{typeof(D),typeof(D.source)}(D, nf, rational)
+    return BridgeFermiAction{typeof(D),typeof(D.source)}(D, nf, backend, rational)
 end
 
 function PseudofermionMDAction(action::BridgeFermiAction, phi, smearing)

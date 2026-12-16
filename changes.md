@@ -20,6 +20,9 @@
 - Add one- and two-flavor staggered RHMC using Bridge++ multishift CG,
   configurable rational coefficients and per-shift Bridge++ forces. Multishift
   CG in Bridge++ 2.1.3 terminates the process on exhaustion on all backends.
+- Add optional direct CUDA/OpenACC spinor transfers and a JACC force
+  for one- and two-flavor staggered RHMC. Rebuild the combined wrapper
+  to use the new C entry points.
 - Add `set_parameters!` and `set_solver_parameters!` to standard Julia
   operators and Bridge++ wrappers. Add `apply_rational!` and
   `set_rational_parameters!` for the Bridge++ staggered path.

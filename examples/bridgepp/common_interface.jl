@@ -3,14 +3,15 @@
 include("hmc_common.jl")
 using LinearAlgebra
 
-function common_interface(lib, L=12)
+function common_interface(lib, L=12; device_transfer=false, force_backend=:BridgePP)
+    LatticeDiracOperators.LatticeMatrices.select_device_by_mpi_rank!(MPI.COMM_WORLD)
     U, gauge = hot_plaquette_system(L, 5.5)
     x = Initialize_pseudofermion_fields(U[1], "staggered")
     gauss_distribution_fermion!(x; seed=23)
     ctx = BridgeContext(lib, U)
     parameters = Dict{String,Any}(
         "Dirac_operator" => "staggered", "mass" => 0.7,
-        "backend" => :BridgePP, "context" => ctx,
+        "backend" => :BridgePP, "context" => ctx, "device_transfer" => device_transfer,
     )
     D = Dirac_operator(U, x, parameters)
     b, y = similar(x), similar(x)
@@ -18,7 +19,7 @@ function common_interface(lib, L=12)
     result = solve_DinvX!(y, D, b)
     set_parameters!(D; mass=0.6)
 
-    action = FermiAction(D, Dict("Nf" => 2))
+    action = FermiAction(D, Dict{String,Any}("Nf" => 2, "force_backend" => force_backend))
     fermion = PseudofermionMDAction(action, similar(x))
     refresh_pseudofermion!(fermion, U, x; seed=23, sweep=1)
     driver = bridge_md_driver(U, gauge, fermion; steps=50, trajectory_length=1.0)

@@ -17,6 +17,8 @@ typedef struct BridgeSolver BridgeSolver;
 typedef struct BridgeFermion BridgeFermion;
 
 /* Four-spinor Field_F buffers use 24 doubles per local site, Chiral basis. */
+/* Allocate a zeroed native field with one or four spins. */
+int bridge_fermion_allocate(BridgeFermion **out, int spins);
 int bridge_fermion_create(BridgeFermion **out, const double *data, size_t bytes);
 /* One-component Staggered fields use six doubles per site. */
 int bridge_staggered_create(BridgeFermion **out, const double *data, size_t bytes);
@@ -28,6 +30,12 @@ int bridge_fermion_element(BridgeFermion *f, size_t i, double pair[2], int write
 int bridge_fermion_dot(const BridgeFermion *x, const BridgeFermion *y, double pair[2]);
 int bridge_fermion_axpby(BridgeFermion *y, const BridgeFermion *x,
                          double ar, double ai, double br, double bi);
+/* Borrow a local OpenACC double buffer until field destruction. The index
+   is lane + width*(component + components*block), with padded volume sites.
+   A null pointer on success requests host conversion. Synchronize external
+   work before returning control to Bridge++ or releasing the field. */
+int bridge_fermion_device_view(BridgeFermion *f, double **data, int *device,
+                                int *width, int *volume, int *components);
 int bridge_fermion_destroy(BridgeFermion *field);
 
 /* Each gauge[mu] holds 18 doubles per local site, with x varying fastest.
@@ -139,6 +147,15 @@ int bridge_staggered_rational(BridgeSolver *solver, double *out, size_t out_byte
                               const double *source, int force, int n, double c,
                               const double *a, const double *b,
                               double *relative_residual, int *nconv);
+
+/* Same shifts and convergence contract. With retain=0 write a native
+   combination. With retain=1 pass out=NULL and copy individual solutions
+   before the next rational solve, gauge update or parameter change. */
+int bridge_staggered_rational_native(BridgeSolver *s, BridgeFermion *out,
+                                     const BridgeFermion *source, int retain, int n,
+                                     double c, const double *a, const double *b,
+                                     double *res, int *count);
+int bridge_staggered_shift_copy(BridgeSolver *s, BridgeFermion *out, int zero_based_index);
 
 int bridge_solver_destroy(BridgeSolver *solver);
 

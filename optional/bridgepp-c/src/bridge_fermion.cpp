@@ -31,6 +31,7 @@ using real_t = double;
 #undef VLENX
 #undef VLENY
 #elif defined(USE_ALT_ACCEL)
+#include <openacc.h>
 #include "lib_alt_Accel/Fopr/afopr_Wilson.h"
 #include "lib_alt_Accel/Fopr/afopr_Staggered.h"
 #include "lib_alt_Accel/Fopr/afopr_Staggered_eo.h"
@@ -183,6 +184,16 @@ static int create_field(BridgeFermion **out, const double *data, size_t bytes, i
     return BRIDGE_OK;
 } catch (...) { return BRIDGE_INTERNAL_ERROR; }
 
+int bridge_fermion_allocate(BridgeFermion **out, int spins) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(out && (spins == 1 || spins == 4))) return BRIDGE_INVALID_ARGUMENT;
+    std::unique_ptr<BridgeFermion> field(new BridgeFermion(6 * spins));
+    field->native().set(0.0);
+    *out = field.release();
+    retain_handle();
+    return BRIDGE_OK;
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
 int bridge_fermion_create(BridgeFermion **out, const double *data, size_t bytes) {
     return create_field(out, data, bytes, 24);
 }
@@ -272,6 +283,32 @@ int bridge_fermion_axpby(BridgeFermion *y, const BridgeFermion *x,
             if (x != y && a != 0.0) axpy(y->native(), a, x->native());
         }
     }
+    return BRIDGE_OK;
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+int bridge_fermion_device_view(BridgeFermion *f, double **data, int *device,
+                                int *width, int *volume, int *components) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!f || !data || !device || !width || !volume || !components)
+        return BRIDGE_INVALID_ARGUMENT;
+    *data = nullptr;
+    *device = -1;
+    *width = *volume = *components = 0;
+#ifdef USE_ALT_ACCEL
+    auto& field = f->native();
+    // Check the lexical block layout before exposing it to a foreign kernel.
+    const int lane = f->index.idx(1, field.nin(), 0, 0);
+    if (lane <= 0 || field.nvol_pad() % lane || f->index.idx(0, field.nin(), 0, 0) ||
+        (field.nvol() > lane && f->index.idx(0, field.nin(), lane, 0) != field.nin()*lane))
+        return BRIDGE_OK;
+    acc_wait_all();
+    *data = static_cast<double *>(acc_deviceptr(field.ptr(0)));
+    if (!*data) return BRIDGE_INVALID_STATE;
+    *device = acc_get_device_num(acc_device_nvidia);
+    *width = lane;
+    *volume = field.nvol_pad();
+    *components = field.nin();
+#endif
     return BRIDGE_OK;
 } catch (...) { return BRIDGE_INTERNAL_ERROR; }
 
@@ -522,6 +559,7 @@ struct BridgeSolver {
 
     // Separate lifetimes avoid repeated allocations between MD and acceptance.
     std::unique_ptr<ShiftWorkspace> rational, rational_force;
+    int retained_shifts = 0;
 
     BridgeSolver(double kappa, const int *bc, int iterations, double tol,
                  const BridgeSolverOptions& opts, int fermion, double csw)
@@ -607,6 +645,7 @@ struct BridgeSolver {
     }
 
     void set_gauge(GaugeInput input) {
+        retained_shifts = 0;
         if (input.native) {
             std::copy_n(gauge_host(*input.native).ptr(0), gauge.ntot(), gauge.ptr(0));
         } else if (input.field_g)
@@ -671,29 +710,39 @@ struct BridgeSolver {
     }
 
     int run_rational(double *out, const double *source, bool gradient, int n, double c,
-                     const double *weights, const double *shifts, double& diff, int& count) {
-        std::copy_n(source, b.ntot(), b.ptr(0));
-        const double norm2 = b.norm2();
-        if (!std::isfinite(norm2)) return BRIDGE_INVALID_ARGUMENT;
-        if (norm2 == 0) {
-            std::fill_n(out, gradient ? gauge.ntot() : b.ntot(), 0.0);
-            diff = 0;
-            count = 0;
-            return BRIDGE_OK;
+                     const double *weights, const double *shifts, double& diff, int& count,
+                     NativeField *native_out = nullptr, const NativeField *native_in = nullptr) {
+        retained_shifts = 0;
+        if (!native_in) {
+            std::copy_n(source, b.ntot(), b.ptr(0));
+#ifdef BRIDGE_PACKED_FIELDS
+            pack_field(index, packed_b, b);
+#endif
         }
+#ifdef BRIDGE_PACKED_FIELDS
+        const NativeField& rhs = native_in ? *native_in : packed_b;
+        NativeField& result = native_out ? *native_out : packed_x;
+#else
+        const NativeField& rhs = native_in ? *native_in : b;
+        NativeField& result = native_out ? *native_out : x;
+#endif
+        const double norm2 = rhs.norm2();
+        if (!std::isfinite(norm2)) return BRIDGE_INVALID_ARGUMENT;
         auto& work = gradient ? rational_force : rational;
         if (!work || work->solutions.size() != size_t(n))
             work.reset(new ShiftWorkspace(op.get(), n, max_iterations, tolerance));
         auto& solutions = work->solutions;
+        if (norm2 == 0) {
+            if (native_in && gradient) {
+                for (auto& v : solutions) v.set(0.0);
+                retained_shifts = n;
+            } else if (native_out) result.set(0.0);
+            else std::fill_n(out, gradient ? gauge.ntot() : b.ntot(), 0.0);
+            diff = 0;
+            count = 0;
+            return BRIDGE_OK;
+        }
         const std::vector<double> sigma(shifts, shifts + n);
-#ifdef BRIDGE_PACKED_FIELDS
-        pack_field(index, packed_b, b);
-        NativeField& rhs = packed_b;
-        NativeField& result = packed_x;
-#else
-        NativeField& rhs = b;
-        NativeField& result = x;
-#endif
         op->set_mode("DdagD");
 #ifndef USE_ALT_ACCEL
 #pragma omp parallel
@@ -708,6 +757,10 @@ struct BridgeSolver {
         }
         op->set_mode("D");
         if (!(diff >= 0 && diff <= tolerance)) return BRIDGE_NOT_CONVERGED;
+        if (native_in) {
+            if (gradient) retained_shifts = n;
+            return BRIDGE_OK;
+        }
         if (!gradient) {
 #ifdef BRIDGE_PACKED_FIELDS
             unpack_field(index, x, result);
@@ -873,6 +926,7 @@ static int create_solver(BridgeSolver **out, GaugeInput gauge, double kappa,
         op->set_parameters(kappa, previous->boundary);
         previous->force_params.set_double("quark_mass", kappa);
         previous->force.reset();
+        previous->retained_shifts = 0;
         return BRIDGE_OK;
     }
     std::unique_ptr<BridgeSolver> s(new BridgeSolver(kappa, bc, iterations, tol, opts, fermion, csw));
@@ -942,17 +996,13 @@ static bool even_lattice() {
     return true;
 }
 
-int bridge_staggered_rational(BridgeSolver *s, double *out, size_t bytes, const double *source,
-                              int force, int n, double c, const double *a, const double *b,
-                              double *res, int *count) try {
-    if (!active()) return BRIDGE_INVALID_STATE;
-    if (!all_ranks(s && s->family == BRIDGE_STAGGERED && out && source &&
-                   res && count && a && b && n > 0 && n <= INT_MAX / 2 && std::isfinite(c) &&
-                   even_lattice() && (force == 0 || force == 1) &&
-                   (force ? valid_gauge_size(bytes) : bytes == s->b.ntot() * sizeof(double))))
-        return BRIDGE_INVALID_ARGUMENT;
-    const double config[] = {double(n), double(force), c, s->tolerance, double(s->max_iterations)};
-    if (!same_on_all_ranks(config, MPI_DOUBLE)) return BRIDGE_INVALID_ARGUMENT;
+static bool valid_rational(BridgeSolver *s, int mode, int n, double c,
+                           const double *a, const double *b, double *res, int *count) {
+    if (!all_ranks(s && s->family == BRIDGE_STAGGERED && res && count && a && b &&
+                   n > 0 && n <= INT_MAX / 2 && std::isfinite(c) && even_lattice()))
+        return false;
+    const double config[] = {double(n), double(mode), c, s->tolerance, double(s->max_iterations)};
+    if (!same_on_all_ranks(config, MPI_DOUBLE)) return false;
     std::vector<double> root(2 * n);
     std::copy_n(a, n, root.begin());
     std::copy_n(b, n, root.begin() + n);
@@ -961,8 +1011,38 @@ int bridge_staggered_rational(BridgeSolver *s, double *out, size_t bytes, const 
     for (int i = 0; i < n; ++i)
         valid = valid && std::isfinite(a[i]) && std::isfinite(b[i]) && b[i] > 0 &&
                 (!i || b[i] > b[i-1]) && a[i] == root[i] && b[i] == root[n+i];
-    if (!all_ranks(valid)) return BRIDGE_INVALID_ARGUMENT;
+    return all_ranks(valid);
+}
+
+int bridge_staggered_rational(BridgeSolver *s, double *out, size_t bytes, const double *source,
+                              int force, int n, double c, const double *a, const double *b,
+                              double *res, int *count) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(s && out && source && (force == 0 || force == 1) &&
+                   (force ? valid_gauge_size(bytes) : bytes == s->b.ntot() * sizeof(double))) ||
+        !valid_rational(s, force, n, c, a, b, res, count)) return BRIDGE_INVALID_ARGUMENT;
     return s->run_rational(out, source, force, n, c, a, b, *res, *count);
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+int bridge_staggered_rational_native(BridgeSolver *s, BridgeFermion *out,
+                                     const BridgeFermion *source, int retain, int n,
+                                     double c, const double *a, const double *b,
+                                     double *res, int *count) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!all_ranks(source && source->host.nin() == 6 &&
+                   ((retain == 0 && out && out != source && out->host.nin() == 6) ||
+                    (retain == 1 && !out))) ||
+        !valid_rational(s, 2 + retain, n, c, a, b, res, count)) return BRIDGE_INVALID_ARGUMENT;
+    return s->run_rational(nullptr, nullptr, retain, n, c, a, b, *res, *count,
+                           out ? &out->native() : nullptr, &source->native());
+} catch (...) { return BRIDGE_INTERNAL_ERROR; }
+
+int bridge_staggered_shift_copy(BridgeSolver *s, BridgeFermion *out, int i) try {
+    if (!active()) return BRIDGE_INVALID_STATE;
+    if (!s || !out || out->host.nin() != 6 || i < 0 || i >= s->retained_shifts)
+        return BRIDGE_INVALID_ARGUMENT;
+    copy(out->native(), s->rational_force->solutions[i]);
+    return BRIDGE_OK;
 } catch (...) { return BRIDGE_INTERNAL_ERROR; }
 
 int bridge_staggered_even_adjoint(BridgeSolver *s, double *out, const double *b) try {

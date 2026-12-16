@@ -8,9 +8,10 @@ one-link staggered fermions (one, two, four or eight flavors). Wilson requires r
 and unit normalization. Staggered requires even global extents. The Julia
 action and solver must agree on parameters and boundary signs. Bridge++
 uses multishift CG for one or two staggered flavors and D† on the noise
-otherwise, keeping only even sites for four staggered flavors. The force
-is evaluated on the host. Each evaluation uploads the
-current links.
+otherwise, keeping only even sites for four staggered flavors. The default
+force is evaluated on the host. For staggered RHMC the common constructor
+`FermiAction(D, Dict{String,Any}("Nf"=>2, "force_backend"=>:JACC))` selects
+the JACC force. Each evaluation uploads the current links.
 
 The provider borrows the native gauge and solver. Keep both open throughout
 the trajectory. `solves` and `max_residual` count successful solves and track
@@ -181,8 +182,17 @@ function _sample_bridge!(a, U, noise)
     operation = a.solver.fermion === :Staggered && a.pf.action.Nf == 4 ?
                 :bridge_staggered_even_adjoint : :bridge_apply_adjoint
     _upload_bridge_links!(a, to_bridge(U))
-    b = to_bridge(noise)
-    phi = similar(b)
+    D = a.action.diracoperator
+    native = a.action isa BridgeFermiAction && D.device_transfer &&
+             operation !== :bridge_staggered_even_adjoint
+    if native
+        b, phi = _native_buffers(D)
+        _stage_native!(D, b, noise, true)
+        operation = :bridge_apply_adjoint_native
+    else
+        b = to_bridge(noise)
+        phi = similar(b)
+    end
     a.solves = 0
     a.max_residual = 0
     if isnothing(a.rational)
@@ -191,18 +201,37 @@ function _sample_bridge!(a, U, noise)
     else
         _bridge_md_rational!(phi, a, b, a.rational.action.coeffs)
     end
-    substitute_fermion!(a.pf.pseudofermion, phi)
+    _bridge_finish!(D, a.pseudofermion, phi)
     a.sampled_parameters = _bridge_physics(a.solver)
     return a
 end
 
+_jacc_force(a) = a.action isa BridgeFermiAction && a.action.force_backend === :JACC
+
+function _jacc_force_workspace(a, U)
+    links = getproperty.(U, :U)
+    all(link -> link isa LatticeMatrices.LatticeMatrix{4} && link.nw >= 1, links) ||
+        throw(ArgumentError("the JACC force needs LatticeMatrices links with halo width >= 1"))
+    ctx = a.solver.context
+    x = StaggeredFermion_4D_MPILattice(3, (ctx.PN .* ctx.PEs)...;
+        ctx.PEs, ctx.comm, NDW=links[1].nw, elementtype=eltype(links[1].A),
+        boundarycondition=a.solver.boundary)
+    return (; x, y=similar(x), temp=similar(U[1]))
+end
+
 function md_action_workspace(a::BridgePseudofermionMDAction, U)
-    phi = a.pf.pseudofermion
-    b = to_bridge(phi)
+    b = if a.action isa BridgeFermiAction
+        D = a.action.diracoperator
+        _check_bridge_spinor(D, a.pseudofermion)
+        similar(D.source)
+    else
+        to_bridge(a.pseudofermion)
+    end
     links = to_bridge(U)
     BridgePP.checked_buffer(a.solver.context, b)
     BridgePP.checked_buffer(a.solver.context, links)
-    return (; links, b, y=similar(b), x=similar(b), derivative=map(similar, U))
+    jacc = _jacc_force(a) ? _jacc_force_workspace(a, U) : nothing
+    return (; links, b, y=similar(b), x=similar(b), derivative=map(similar, U), jacc)
 end
 
 function _bridge_invert!(out, a, rhs; adjoint=false)
@@ -219,7 +248,20 @@ function _bridge_md_solution!(a, U, w; force=false)
         throw(ArgumentError("refresh the pseudofermion after changing physical or rational parameters"))
     copy_configuration!(w.links, U)
     _upload_bridge_links!(a, w.links)
-    substitute_fermion!(w.b, a.pf.pseudofermion)
+    D = a.action.diracoperator
+    if force && _jacc_force(a)
+        src = first(_native_buffers(D))
+        _stage_native!(D, src, a.pseudofermion, true)
+        return _bridge_md_rational!(nothing, a, src, a.rational.md.coeffs_inverse; force=true)
+    elseif !force && a.action isa BridgeFermiAction && D.device_transfer
+        src, dst = _native_buffers(D)
+        _stage_native!(D, src, a.pseudofermion, true)
+        if !isnothing(a.rational)
+            return _bridge_md_rational!(dst, a, src, a.rational.action.coeffs_inverse)
+        end
+        return _bridge_invert!(dst, a, src; adjoint=a.solver.method !== :CG)
+    end
+    substitute_fermion!(w.b, a.pseudofermion)
     if !isnothing(a.rational)
         r = force ? a.rational.md : a.rational.action
         return _bridge_md_rational!(force ? w.links : w.y, a, w.b, r.coeffs_inverse; force)
@@ -230,6 +272,12 @@ end
 
 function md_potential(a::BridgePseudofermionMDAction, U, w)
     y = _bridge_md_solution!(a, U, w)
+    if y isa BridgeNativeFermion
+        # Bridge++ dotc includes the MPI reduction.
+        lhs = isnothing(a.rational) && a.solver.method === :CG ?
+              first(_native_buffers(a.action.diracoperator)) : y
+        return real(LinearAlgebra.dot(lhs, y))
+    end
     value = if isnothing(a.rational) && a.solver.method === :CG
         sum(i -> real(conj(w.b.f[i]) * w.x.f[i]), eachindex(w.b.f))
     else
@@ -238,11 +286,41 @@ function md_potential(a::BridgePseudofermionMDAction, U, w)
     return Gaugefields.Communication.allreduce_sum(value, a.solver.context.comm)
 end
 
+# The native multishift solver retains its solutions until the next gauge
+# update or rational solve. Form D*x with the same Bridge++ operator. The
+# pullback is linear in each residue, so project the sum only once.
+function _jacc_staggered_force!(force, a, U, w)
+    D = a.action.diracoperator
+    s = D.solver
+    src, dst = _native_buffers(D)
+    x, y, temp = w.jacc.x, w.jacc.y, w.jacc.temp
+    _check_bridge_spinor(D, x)
+    n, weights, _ = BridgeFermionAPI.sorted_coefficients(a.rational.md.coeffs_inverse)
+    gradients = getproperty.(w.derivative, :U)
+    links = getproperty.(U, :U)
+    clear_U!(w.derivative)
+    for j in 1:n
+        BridgeFermionAPI.shift_copy!(s.context, bridge_handle(s), bridge_handle(src), j)
+        mul!(dst, D, src)
+        _stage_native!(D, src, x, false)
+        _stage_native!(D, dst, y, false)
+        LatticeMatrices.staggered_link_pullback!(gradients, links, y.f, x.f;
+                                                 coefficient=weights[j])
+    end
+    for mu in eachindex(U)
+        mul!(temp, U[mu], w.derivative[mu]')
+        clear_U!(force[mu])
+        Traceless_antihermitian_add!(force[mu], -1, temp)
+    end
+    return nothing
+end
+
 function md_force!(force, a::BridgePseudofermionMDAction, U, w)
     length(force) == length(U) == length(w.derivative) == 4 ||
         throw(DimensionMismatch("expected four directions for Bridge++ MD"))
     # The next evaluation repacks U, so reuse the standard gauge buffer.
     _bridge_md_solution!(a, U, w; force=true)
+    _jacc_force(a) && return _jacc_staggered_force!(force, a, U, w)
     if isnothing(a.rational)
         a.solver.method === :CG || _bridge_invert!(w.x, a, w.y)
         BridgeFermionAPI.fermion_force!(a.solver.context, bridge_handle(a.solver),

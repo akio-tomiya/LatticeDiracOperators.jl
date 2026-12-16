@@ -117,6 +117,7 @@ export BridgeContext, BridgeNativeGaugefield, BridgeNativeFermion, to_bridge_nat
 include("BridgePP/build.jl")
 include("BridgePP/capi.jl")
 include("BridgePP/fermionfields.jl")
+include("BridgePP/transfer.jl")
 include("BridgePP/solvers.jl")
 include("BridgePP/operators.jl")
 export DomainwallFermion_5D_MPILattice,

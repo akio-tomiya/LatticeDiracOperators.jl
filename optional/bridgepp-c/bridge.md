@@ -10,6 +10,7 @@ two Wilson or Wilson-Clover flavors and one, two, four or eight one-link stagger
 | Convert or inspect a standard spinor | [`to_bridge` and `bridge_buffer`](#standard-spinors) | None |
 | Select Bridge++ in an existing Julia driver | [`Dirac_operator`, `FermiAction`, `PseudofermionMDAction`](#common-julia-interface) | `libbridge_ldo.so` |
 | Apply or invert D, D† or D†D on Julia fields | [`BridgeDiracOperator`](#solve-on-julia-fields) | `libbridge_ldo.so` |
+| Convert spinors on the GPU and compute staggered RHMC forces | [Direct GPU transfers](#direct-gpu-transfers) | OpenACC `libbridge_ldo.so` |
 | Reuse native allocations and inspect convergence | [`BridgeSolver`](#reuse-native-fields) | `libbridge_ldo.so` |
 | Solve D†D directly with CG | [`solver=:CG`](#staggered-fields-and-direct-cg) | `libbridge_ldo.so` |
 | Compute inversions and fermion forces in molecular dynamics | [`BridgePseudofermionMDAction`](#hmc) | `libbridge_ldo.so` |
@@ -184,6 +185,7 @@ close(ctx)
 | `"κ"` or `"kappa"` | Wilson hopping parameter. Clover also uses `"cSW"` (default 1.5612). |
 | `"mass"` | Staggered mass |
 | `"boundarycondition"` | Four signs, taken from the LatticeMatrices prototype when available. Otherwise the default is (1,1,1,−1). |
+| `"device_transfer"` | Set to `true` for direct CUDA/OpenACC spinor transfers. Defaults to `false`. |
 | `"solver"` or `"method_CG"` | Bridge++ method name, for example `:BiCGStab` or `"bicgstab"` |
 | `"maxiter"` or `"MaxCGstep"` | Iteration limit, default 1000 |
 | `"tolerance"` | Relative residual, default 1e-12. Supply this explicitly if the dictionary contains the Julia stopping criterion `"eps_CG"`. |
@@ -417,8 +419,8 @@ For multiple sources, `solve!(solutions, solver, sources)` returns one
 result per source in input order. Check each result before using its
 solution. Both `mul!` and `solve_DinvX!` accept native spinors for D, D†
 and D†D, including direct CG on D†D. Supply distinct input and output
-handles from the same context. A composed normal solve allocates a temporary
-native spinor. A failed solve can modify native output.
+handles from the same context. A composed native normal solve reuses temporary
+spinors owned by D. A failed solve can modify native output.
 
 `similar(bn)` allocates another owned native field. Close it when done.
 `clear_fermion!`, `substitute_fermion!` between native fields, `dot`, `norm`,
@@ -426,7 +428,9 @@ native spinor. A failed solve can modify native output.
 `size` and `length` describe the local field. Linear and six-index scalar
 access is rank-local. Packed builds unpack the local field for each scalar
 access and repack on writes. Prefer bulk transfers for loops. Gaussian
-noise generation, Julia conversions and MD use standard staging buffers.
+noise generation for native fields and the default conversions use standard
+staging buffers. See [direct GPU transfers](#direct-gpu-transfers) to
+avoid staging spinors inside repeated operator applications.
 
 At the lower level, `solve!(xn, solver, bn)` solves D†D for `:CG` and D
 for all other methods. `mul!(xn, solver, bn)` always applies D.
@@ -537,6 +541,90 @@ mpirun -n 2 julia examples/bridgepp/wilson_solver.jl "$lib"
 mpirun -n 2 julia examples/bridgepp/wilson_operator.jl "$lib"
 ```
 
+## Direct GPU transfers
+
+Rebuild the [combined wrapper](README.md) with `BACKEND=gpu` and restart
+Julia. Use a Julia environment with CUDA.jl, MPI.jl and the JACC CUDA
+backend. Select the device by node-local MPI rank before allocating any
+fields. The [device RHMC example](../../examples/bridgepp/device_rhmc.jl)
+runs a full trajectory with 50 outer steps and 8 gauge subdivisions.
+
+```sh
+mpirun -n 2 julia examples/bridgepp/device_rhmc.jl /path/to/libbridge_ldo.so 12
+```
+
+To enable the two options separately in a Julia driver, use
+
+```julia
+using MPI
+import JACC
+JACC.@init_backend
+using CUDA, Gaugefields, LatticeDiracOperators, LinearAlgebra
+MPI.Initialized() || MPI.Init()
+comm = MPI.COMM_WORLD
+LatticeDiracOperators.LatticeMatrices.select_device_by_mpi_rank!(comm)
+U = gauge_configuration((12,12,12,12); process_grid=(1,1,1,MPI.Comm_size(comm)),
+                        halo=1, start=:hot, seed=31)
+ctx = BridgeContext(only(ARGS), U)
+x = Initialize_pseudofermion_fields(U[1], "staggered")
+gauss_distribution_fermion!(x; seed=23)
+p = Dict{String,Any}("Dirac_operator"=>"staggered", "mass"=>0.6,
+                     "backend"=>:BridgePP, "context"=>ctx, "device_transfer"=>true)
+D = Dirac_operator(U, x, p)
+mul!(similar(x), D, x)
+action = FermiAction(D, Dict{String,Any}("Nf"=>2, "force_backend"=>:JACC))
+pf = PseudofermionMDAction(action, similar(x))
+refresh_pseudofermion!(pf, U, x; seed=23, sweep=1)
+work = Gaugefields.md_action_workspace(pf, U)
+force = gauge_momenta(U)
+Gaugefields.md_force!(force, pf, U, work)
+close(D)
+close(ctx)
+```
+
+### Spinor transfers
+
+Set `device_transfer=true` on `BridgeDiracOperator` or use the dictionary
+entry above. This applies to Wilson, Wilson-Clover and staggered spinors,
+including D, D†, D†D, solves and staggered rational functions. D lazily
+allocates native work buffers and releases them on `close(D)`. `D(V)`
+inherits the option and has independent buffers.
+
+For an explicit conversion use
+`n = to_bridge_native(x, ctx; device_transfer=true)` and close n after use.
+`copy_bridge!(n, x)` and `copy_bridge!(x, n)` between native fields and
+LatticeMatrices spinors try the direct path by default. Pass
+`device_transfer=false` to these copies to request host staging.
+
+A CUDA.jl extension borrows the OpenACC buffer for one JACC conversion.
+It handles the spin-first blocked layout, separate real and imaginary
+components and the padded local volume. The conversion visits interior
+sites and refreshes Julia halos on output. The two runtimes synchronize
+before ownership of the data passes back to the other runtime.
+
+The direct path requires matching devices, local geometry and rank
+coordinates. If any rank needs a host conversion, all ranks use the
+standard path with the existing MPI redistribution. This also supports
+CPU, QXS and Julia backends without CUDA. The gauge upload still uses
+the host, and upstream MPI boundary exchange may use host buffers.
+
+### Staggered RHMC force
+
+The action option `"force_backend"=>:JACC` selects a one-link staggered
+force for one or two flavors. Use LatticeMatrices gauge links with halo
+width at least one. All ranks must select the same options. The default
+`:BridgePP` keeps the upstream host force. The transfer flag controls how
+spinors move independently of this choice.
+
+Bridge++ solves all shifts in one multishift CG call. For each pole it
+copies the retained solution X into a reusable native field and evaluates
+D X with the same Bridge++ operator. JACC converts both fields and
+`LatticeMatrices.staggered_link_pullback!` accumulates the corresponding
+weighted link derivative. The MD adapter projects the sum once. This path
+skips the rational linear combination during force evaluation. Refresh
+and potential evaluation still use the action approximation. Rebuild
+the MD workspace if the boundary phases change.
+
 ## HMC
 
 ### Wilson and Wilson-Clover
@@ -593,7 +681,7 @@ With A = D†D, the default coefficient tables from LDO give
 
 The wrapper passes shifts to `Shiftsolver_CG` or `AShiftsolver_CG` directly.
 It combines the native solutions using Bridge++ vector operations. For the
-force, it converts each solution to standard storage and sums the weighted
+default force, it converts each solution to standard storage and sums the weighted
 `Force_F_Staggered` outputs on the host. No Bridge++ coefficient files are
 required. QXS uses the upstream shift solver template header.
 
@@ -643,9 +731,10 @@ force evaluation uploads the current links. For unrooted HMC with direct CG, Bri
 D†D x = ϕ and Julia evaluates Re(ϕ†x). With a solver for D, the potential is
 ‖y‖² for D†y = ϕ, and the force also requires D x = y.
 
-Bridge++ evaluates the force from x with `Force_F_Wilson_Nf2`,
+By default Bridge++ evaluates the force from x with `Force_F_Wilson_Nf2`,
 `Force_F_Clover_Nf2` or `Force_F_Staggered`. This step runs on the host even when QXS or OpenACC
-performs the inversions. The Julia interface scales the projected force by
+performs the inversions. For staggered RHMC, [the JACC force](#staggered-rhmc-force) is also available.
+The Julia interface scales the default projected force by
 one half to match the Gaugefields momentum convention. A failed residual
 check stops the trajectory.
 The [iteration limit warning](#what-happens-at-the-iteration-limit) also applies

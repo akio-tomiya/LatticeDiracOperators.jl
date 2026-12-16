@@ -1,4 +1,4 @@
-# Bridge++ Wilson benchmarks
+# Bridge++ benchmarks
 
 ## Julia environment
 
@@ -15,6 +15,25 @@ lib=/absolute/path/to/libbridge_ldo.so
 Follow the [combined wrapper build instructions](../../optional/bridgepp-c/). Keep MPI ranks,
 CPU affinity and thread counts fixed across runs. Choose a time extent
 divisible by the rank count. Start a new process for each library.
+
+## GPU spinor transfers and RHMC force
+
+Use a separate environment with CUDA.jl, JACC configured for CUDA, MPI.jl,
+Gaugefields and this LDO checkout. Rebuild the combined OpenACC library.
+Run one benchmark at a time on otherwise idle GPUs.
+
+```sh
+julia device.jl "$lib" 12
+mpirun -n 2 julia device.jl "$lib" 12
+```
+
+The device benchmark checks that direct transfer is active, compares the
+input and output paths for Wilson and staggered products and solves, then
+compares one staggered RHMC force evaluation using each backend. Each
+`ms` row includes the median followed by 11 samples after two warm-ups.
+Each sample uses the slowest rank and includes device synchronization.
+The force measurement includes the gauge upload. It excludes the rest of
+the MD trajectory.
 
 ## Repeated Wilson solves
 

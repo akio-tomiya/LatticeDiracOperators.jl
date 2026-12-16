@@ -245,6 +245,17 @@ and HMC with Wilson, Wilson-Clover and one-link staggered fermions.
   distinct spinor handles. For a composed normal solve use
   `bridge_solve_factor` or `bridge_solve_factor_native` once per factor
   and verify the residual of the full product.
+- Rebuild the combined library before using [direct GPU transfers](bridge.md#direct-gpu-transfers).
+  `bridge_fermion_allocate` creates a zeroed field and
+  `bridge_fermion_device_view` borrows its OpenACC address and reports
+  the device, block width, padded site count and real component count.
+  The address belongs to the field. Never free it separately. Complete
+  external work before reusing the handle or destroying it.
+- `bridge_staggered_rational_native` accepts a native source. Set
+  `retain=0` to write the rational combination into a distinct native
+  field. Set `retain=1` with a null destination to retain the solutions
+  for the JACC force. Call `bridge_staggered_shift_copy` with a zero-based
+  shift index before another rational solve or operator update.
 - `bridge_fermion_dot` returns the global complex inner product.
   `bridge_fermion_axpby` supports complex coefficients and aliased fields.
   `bridge_fermion_element` accesses a zero-based local complex element

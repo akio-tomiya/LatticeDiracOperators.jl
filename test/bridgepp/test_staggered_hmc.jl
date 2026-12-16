@@ -5,6 +5,7 @@ import LatticeDiracOperators.LatticeMatrices: gather_and_bcast_matrix
 
 MPI.Initialized() || MPI.Init()
 const comm = MPI.COMM_WORLD
+LatticeDiracOperators.LatticeMatrices.select_device_by_mpi_rank!(comm)
 
 function link_error(U, V)
     difference = bridge_buffer(to_bridge(U)) - bridge_buffer(to_bridge(V))
@@ -55,8 +56,9 @@ function compare_staggered(ctx, system, Nf)
     # RHMC has its own multishift CG regardless of the ordinary D solver.
     D = Dirac_operator(U, noise, Dict{String,Any}(
         "Dirac_operator"=>"staggered", "mass"=>mass, "backend"=>:BridgePP, "context"=>ctx,
-        "solver"=>Nf in (1, 2) ? :BiCGStab : :CG))
-    direct = FermiAction(D, Dict("Nf"=>Nf))
+        "device_transfer"=>true, "solver"=>Nf in (1, 2) ? :BiCGStab : :CG))
+    backend = Nf in (1, 2) ? :JACC : :BridgePP
+    direct = FermiAction(D, Dict{String,Any}("Nf"=>Nf, "force_backend"=>backend))
     phi = to_bridge(expected)
     gauss_sampling_in_action!(noise, U, direct; seed=UInt64(23), sweep=1)
     sample_pseudofermions!(phi, U, direct, noise)
@@ -65,6 +67,16 @@ function compare_staggered(ctx, system, Nf)
     action = PseudofermionMDAction(direct, phi)
     refresh_pseudofermion!(action, U, noise; seed=UInt64(23), sweep=1)
     @test bridge_buffer(phi) ≈ bridge_buffer(to_bridge(expected)) rtol=1e-12
+
+    if backend === :JACC
+        fj = gauge_momenta(U)
+        md_force!(fj, action, U, md_action_workspace(action, U))
+        jacc_error = maximum(eachindex(f)) do mu
+            maximum(abs, gather_and_bcast_matrix(f[mu].a) - gather_and_bcast_matrix(fj[mu].a))
+        end
+        @test jacc_error < 1e-10
+        MPI.Comm_rank(comm) == 0 && @show Nf jacc_error
+    end
 
     initial, reference = map(similar, U), map(similar, U)
     copy_configuration!(initial, U)

@@ -3,8 +3,17 @@ export apply_rational!, set_rational_parameters!
 function _bridge_rational!(out, s, b, coeffs; force=false)
     s.fermion === :Staggered ||
         throw(ArgumentError("Bridge++ rational functions require fermion=:Staggered"))
-    src = BridgePP.checked_buffer(s.context, b)
-    dst = BridgePP.checked_buffer(s.context, out)
+    if b isa BridgeNativeFermion
+        if force
+            b isa BridgeNativeFermion{:Staggered} || throw(DimensionMismatch("expected staggered input"))
+            dst, src = C_NULL, _solver_field(s, b)
+        else
+            dst, src = _solver_buffers(s, out, b)
+        end
+    else
+        src = BridgePP.checked_buffer(s.context, b)
+        dst = BridgePP.checked_buffer(s.context, out)
+    end
     return GC.@preserve out b BridgeFermionAPI.rational!(
         s.context, bridge_handle(s), dst, src, coeffs, force)
 end
@@ -20,11 +29,16 @@ process on iteration exhaustion on all backends.
 """
 function apply_rational!(y::_JuliaSpinor, D::BridgeDiracOperator, b::_JuliaSpinor,
                          r::Rhmc.RHMC; inverse=false)
-    _bridge_prepare!(D, y, b)
-    result = _bridge_rational!(D.solution, D.solver, D.source,
+    dst, src = _bridge_prepare!(D, y, b)
+    result = _bridge_rational!(dst, D.solver, src,
                                inverse ? r.coeffs_inverse : r.coeffs)
-    substitute_fermion!(y, D.solution)
+    _bridge_finish!(D, y, dst)
     return result
+end
+
+function apply_rational!(y::BridgeNativeFermion, D::BridgeDiracOperator,
+                         b::BridgeNativeFermion, r::Rhmc.RHMC; inverse=false)
+    return _bridge_rational!(y, D.solver, b, inverse ? r.coeffs_inverse : r.coeffs)
 end
 
 struct _BridgeRHMC
