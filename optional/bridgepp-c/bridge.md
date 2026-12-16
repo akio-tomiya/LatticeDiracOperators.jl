@@ -2,14 +2,17 @@
 
 LatticeDiracOperators.jl 1.1.10 uses Gaugefields.jl 1.1.18 or later in the
 v1 series. Gaugefields owns the runtime and gauge fields. LatticeDiracOperators
-adds Wilson, Wilson-Clover and staggered spinors and operators. HMC supports
-two Wilson or Wilson-Clover flavors and one, two, four or eight one-link staggered flavors.
+adds Wilson, Wilson-Clover, staggered, domain-wall, Möbius and overlap
+operators. Two-flavor HMC includes the Wilson and wall families. One-link
+staggered supports one, two, four or eight flavors.
 
 | Task | Julia entry point | Native library |
 | --- | --- | --- |
 | Convert or inspect a standard spinor | [`to_bridge` and `bridge_buffer`](#standard-spinors) | None |
 | Select Bridge++ in an existing Julia driver | [`Dirac_operator`, `FermiAction`, `PseudofermionMDAction`](#common-julia-interface) | `libbridge_ldo.so` |
 | Apply or invert D, D† or D†D on Julia fields | [`BridgeDiracOperator`](#solve-on-julia-fields) | `libbridge_ldo.so` |
+| Solve wall systems or run two-flavor HMC | [Domain-wall and Möbius](#domain-wall-and-möbius-operators) | `libbridge_ldo.so` |
+| Solve overlap systems and project low modes | [Overlap and the sign function](#overlap-and-the-sign-function) | `libbridge_ldo.so` |
 | Convert spinors on the GPU and compute staggered RHMC forces | [Direct GPU transfers](#direct-gpu-transfers) | OpenACC `libbridge_ldo.so` |
 | Reuse native allocations and inspect convergence | [`BridgeSolver`](#reuse-native-fields) | `libbridge_ldo.so` |
 | Solve D†D directly with CG | [`solver=:CG`](#staggered-fields-and-direct-cg) | `libbridge_ldo.so` |
@@ -17,7 +20,7 @@ two Wilson or Wilson-Clover flavors and one, two, four or eight one-link stagger
 | Compute inversions and fermion forces in molecular dynamics | [`BridgePseudofermionMDAction`](#hmc) | `libbridge_ldo.so` |
 
 Package installation and the default tests require no Bridge++ build.
-Native operations use four-dimensional SU(3) fields. The combined library
+Native operations use four-dimensional SU(3) gauge fields. The combined library
 contains the Gaugefields runtime and exposes gauge ABI 2 and fermion ABI 1.
 Use this one library for the entire process. The standalone Gaugefields
 library `libbridge_c.so` only provides gauge storage and runtime operations.
@@ -187,9 +190,10 @@ close(ctx)
 
 | Dictionary key | Meaning |
 | --- | --- |
-| `"Dirac_operator"` | `"Wilson"`, `"WilsonClover"` or `"staggered"` |
+| `"Dirac_operator"` | `"Wilson"`, `"WilsonClover"`, `"staggered"`, `"Domainwall"`, `"MobiusDomainwall"`, `"GeneralizedDomainwall"` or `"Overlap"` |
 | `"κ"` or `"kappa"` | Wilson hopping parameter. Clover also uses `"cSW"` (default 1.5612). |
-| `"mass"` | Staggered mass |
+| `"mass"` | Staggered, wall or overlap mass |
+| Wall and overlap parameters | Use the same names as the Julia keyword arguments below. |
 | `"boundarycondition"` | Four signs, taken from the LatticeMatrices prototype when available. Otherwise the default is (1,1,1,−1). |
 | `"device_transfer"` | Set to `true` for direct CUDA/OpenACC spinor transfers. Defaults to `false`. |
 | `"solver"` or `"method_CG"` | Bridge++ method name, for example `:BiCGStab` or `"bicgstab"` |
@@ -199,7 +203,7 @@ close(ctx)
 
 `D(V)` returns an independent operator with the current parameters and the
 links from V. Close both operators. `set_gauge!(D, V)` reuses the existing
-operator in place. `DdagD_operator(U, x, p)` defaults to direct CG and owns
+operator in place. `DdagD_operator(U, x, p)` defaults to BiCGStab for wall ratios and direct CG otherwise. It owns
 its operator, so call `close` on the result. `D' * D` and `DdagD_operator(D)`
 borrow D. Close D after its last use.
 
@@ -383,6 +387,149 @@ A change to the physical parameters or the rational approximation
 invalidates the previous sample. Changing only the stopping tolerance
 does not require another refresh.
 
+## Domain-wall and Möbius operators
+
+Use a four-dimensional SU(3) gauge field and keep all fifth-coordinate
+layers on each MPI rank. Rebuild the combined wrapper and restart Julia
+before using the new C entry points. The wrapper uses unmodified Bridge++
+2.1.3, including its CPU, QXS General and NVIDIA OpenACC operators.
+
+```julia
+import JACC
+JACC.@init_backend
+using Gaugefields, LatticeDiracOperators, LinearAlgebra
+
+U = gauge_configuration((8,4,4,4); start=:hot, seed=31)
+x = Initialize_pseudofermion_fields(U[1], "MobiusDomainwall"; L5=4)
+gauss_distribution_fermion!(x; seed=42)
+rhs, y = similar(x), similar(x)
+ctx = BridgeContext(only(ARGS), U)
+BridgeDiracOperator(U, ctx; fermion=:MobiusDomainwall, mass=0.5,
+                    M=-1.0, L5=4, b=2.0, c=1.0, device_transfer=true) do D
+    mul!(rhs, D, x)
+    result = solve_DinvX!(y, D, rhs)
+    @show result
+    mul!(rhs, D.D5DW, x)
+    set_parameters!(D; mass=0.4)
+    set_solver_parameters!(D; tolerance=1e-11)
+    action = FermiAction(D, Dict("Nf"=>2))
+    spec = StoutSmearing(rho=0.08, iterations=2)
+    pf = PseudofermionMDAction(action, similar(x), spec)
+    refresh_pseudofermion!(pf, U, x; seed=23, sweep=1)
+end
+close(ctx)
+```
+
+Use the following Julia conventions for the three families. Pass a positive
+height of `-M` to the C interface. Choose `L5 ≥ 2`.
+
+| Julia family | Julia parameters | Bridge++ coefficients |
+| --- | --- | --- |
+| `:Domainwall` | Shamir, `M=-1` by default | 1, 0 |
+| `:MobiusDomainwall` | `b=2, c=1` by default | `(b+c)/2`, `(b-c)/2` |
+| `:GeneralizedDomainwall` | `bs`, `cs` each contain L5 real entries | `bs[s]`, `cs[s]` directly |
+
+The generalized form supports unit row scaling (`as=ones(L5)`). Supply
+positive `bs`. For example, use `bs=[1.3,1.5,1.6,1.4]` and `cs=bs .- 1`.
+Update both factors through the outer operator. Changing L5 requires
+creating a new operator and matching fields. Refresh pseudofermions after
+changing the physical parameters.
+
+### Raw factors and physical propagators
+
+`BridgeDiracOperator` returns a `BridgeWallOperator` representing
+`A = D5(m) inv(D5(1))`, consistent with the Julia action. Its borrowed
+factors `D.D5DW` and `D.D5DW_PV` represent the physical and Pauli–Villars
+five-dimensional matrices. Closing the outer operator releases both.
+The lower-level `BridgeSolver` operates on a single raw factor. Query
+`bridge_solvers(ctx; fermion=:MobiusDomainwall)` for the local grid.
+BiCGStab and CGNR support even-odd solves of D. Adjoint solves use the
+full five-dimensional operator in D† mode. With `solver=:CG` the solver
+inverts the raw normal matrix. The ratio combines factor operations in
+the appropriate order. Its reported residual is the largest checked
+factor residual and its iteration count sums the factor solves.
+
+Use `solve_domainwall_physical_propagator!(y5, y4, x5, D, x4)` with
+LatticeMatrices-backed wall and Wilson fields for a physical quark
+propagator. The wrapper embeds the four-dimensional source, applies
+the Wilson Dminus factor at the boundaries, solves the physical raw
+operator, then exports its boundary projection to `y4`.
+
+### Wall storage and molecular dynamics
+
+`to_bridge(x)` creates a `DomainwallFermion_5D_Bridge`. Its halo-free
+`ComplexF64` buffer has local shape `(3,4,nx,ny,nz,nt,L5)`. Logical
+indices are `(color,x,y,z,t,spin,layer)`. Use `from_bridge(b, x)` to
+create a copy matching x, or `substitute_fermion!(x,b)` to reuse x.
+`to_bridge_native(x,ctx; device_transfer=true)` creates an owned handle.
+Close that handle before closing the context. The standard CPU operator
+uses 24 real components and L5 external indices. QXS and OpenACC 5din
+use 24 × L5 real components per site in the Dirac basis. Matching CUDA
+and OpenACC layouts use direct JACC conversion. Gauge uploads, physical
+source preparation and the wall force still use host buffers.
+
+For two flavors the heat bath sets ϕ = A†η. The potential is the squared
+norm of `y = inv(D5(m)†) D5(1)† ϕ`. Compute `x = inv(D5(m)) y` for
+the force. The C interface uses the unprojected Bridge++ domain-wall
+force and subtracts both Pauli–Villars derivatives. The latter use
+γ₅R₅ϕ because Bridge++ differentiates H = γ₅R₅D. Gaugefields applies
+one link pullback and the final traceless anti-Hermitian projection.
+The [full trajectory example](../../examples/bridgepp/domainwall_hmc.jl)
+uses two stout steps, 50 outer Sexton–Weingarten steps, eight gauge
+substeps and a Metropolis test.
+
+## Overlap and the sign function
+
+Overlap reuses four-dimensional Wilson spinors. The kernel is the
+Hermitian Wilson operator with hopping parameter `1/(8+2M)`. Specify
+bounds on the absolute eigenvalues of this normalized kernel. The example
+uses a cold lattice. Check the interval for each ensemble, including all
+unprojected modes. The outer solve and the inner Zolotarev multishift CG
+have separate stopping settings.
+
+```julia
+import JACC
+JACC.@init_backend
+using Gaugefields, LatticeDiracOperators, LinearAlgebra
+
+U = gauge_configuration((4,4,4,4); start=:cold)
+ctx = BridgeContext(only(ARGS), U)
+x = Initialize_pseudofermion_fields(U[1], "Overlap")
+gauss_distribution_fermion!(x; seed=42)
+y, z = similar(x), similar(x)
+BridgeDiracOperator(U, ctx; fermion=:Overlap, mass=0.5, M=-1.,
+                    number_of_poles=12, lower_bound=0.1, upper_bound=3.,
+                    sign_tolerance=1e-12, sign_maxiter=2000,
+                    tolerance=1e-9, device_transfer=true) do D
+    apply_sign!(y, D, x)
+    mul!(y, D, x)
+    @show solve_DinvX!(z, D, y)
+    set_rational_parameters!(D; number_of_poles=14)
+    modes = bridge_lowmodes(D; nev=10, work=30, threshold=0.36, tolerance=1e-8)
+    @show modes.values
+    set_lowmodes!(D, modes)
+    mul!(y, D, x)
+    set_lowmodes!(D, nothing)
+end
+close(ctx)
+```
+
+`bridge_lowmodes` runs the Bridge++ implicitly restarted Lanczos solver.
+It returns a token for the eigenvectors held in native memory and a
+copy of the selected eigenvalues. `nev` sets the number of wanted Ritz
+vectors. The threshold selects modes by magnitude, so the result count
+can differ from `nev`. Choose enough vectors to converge at least one
+mode above the threshold. Register the token with the original operator
+before applying the corrected sign. Recomputing modes or replacing the
+links, parameters or solver invalidates earlier tokens.
+
+Bridge++ 2.1.3 can terminate the process when IR Lanczos or multishift
+CG fails to converge. Its overlap constructor rejects zero mass, which
+the wrapper checks before construction. Overlap supports inversion and
+sign evaluation. No overlap HMC force is exposed. The wrapper uses
+the upstream operators and Krylov iterations. It bypasses the missing
+return values in the two argument-free sign and overlap flop counters.
+
 ## Reuse native fields
 
 The lower-level interface accepts a pair of standard spinors or two
@@ -445,14 +592,14 @@ for all other methods. `mul!(xn, solver, bn)` always applies D.
 ## Solver selection and convergence
 
 Query `bridge_solvers(ctx; fermion, system=:D)` collectively for
-`:Wilson`, `:Clover` or `:Staggered`. Each returned named
+any supported family. Each returned named
 tuple supplies the solver and preconditioner options. For example, pass
 a Clover configuration as
 `BridgeSolver(g; fermion=:Clover, kappa=0.08, csw=1.2, config...)`.
 
-All three families support `:BiCGStab` and `:CGNR` for D. Staggered
+All families support `:BiCGStab` and `:CGNR` for D. Staggered
 even-odd reconstruction requires nonzero mass. Query `system=:DdagD`
-for unpreconditioned `:CG` on the full normal system on all three backends.
+for unpreconditioned `:CG` on the full normal system on all three backends. Overlap uses full systems only.
 
 | Backend | Additional solvers for Wilson and Wilson-Clover on D |
 | --- | --- |

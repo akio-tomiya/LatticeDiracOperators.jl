@@ -31,7 +31,8 @@ function destroy_fermion(ctx, handle)
     ctx.handles -= 1
 end
 
-fermion_id(name) = name === :Staggered ? 2 : name === :Wilson ? 0 : name in (:Clover, :WilsonClover) ? 1 : -1
+fermion_id(name) = name === :Staggered ? 2 : name === :Wilson ? 0 : name in (:Clover, :WilsonClover) ? 1 :
+                   name === :Domainwall ? 3 : name === :MobiusDomainwall ? 4 : name === :Overlap ? 5 : name === :GeneralizedDomainwall ? 6 : -1
 preconditioner_id(p) = p === :none ? 0 : p === :MixedPrecision ? 1 : p === :EvenOdd ? 2 : -1
 
 # Match BridgeMethod and BridgeSolverOptions in bridge_fermion_c.h.
@@ -55,8 +56,55 @@ function solver_supported(ctx, fermion, method, preconditioner, inner)
     return !iszero(rc)
 end
 
-function create_solver(ctx, gauge, fermion, csw, kappa, bc, maxiter, tolerance, opts::SolverOptions)
+struct CChiralOptions
+    layers::Cint
+    poles::Cint
+    sign_maxiter::Cint
+    height::Cdouble
+    b::Cdouble
+    c::Cdouble
+    lower::Cdouble
+    upper::Cdouble
+    sign_tolerance::Cdouble
+    bs::Ptr{Cdouble}
+    cs::Ptr{Cdouble}
+end
+
+# Only construct pointers for the duration of a call. Solver copies and
+# parameter updates keep immutable coefficient tuples.
+struct ChiralOptions
+    layers::Int
+    poles::Int
+    sign_maxiter::Int
+    height::Float64
+    b::Float64
+    c::Float64
+    lower::Float64
+    upper::Float64
+    sign_tolerance::Float64
+    bs::Tuple
+    cs::Tuple
+end
+
+function chiral_solver(ctx, gauge, handle, fermion, mass, bc, maxiter, tolerance, opts, ch)
+    out = Ref(Ptr{Cvoid}(handle))
+    bs, cs = collect(Float64,ch.bs), collect(Float64,ch.cs)
+    config = CChiralOptions(ch.layers, ch.poles, ch.sign_maxiter, ch.height, ch.b, ch.c,
+        ch.lower,ch.upper,ch.sign_tolerance, isempty(bs) ? C_NULL : pointer(bs),
+        isempty(cs) ? C_NULL : pointer(cs))
+    rc = GC.@preserve bs cs ccall(symbol(ctx, :bridge_chiral_solver), Cint,
+        (Ref{Ptr{Cvoid}}, Ptr{Cvoid}, Cint, Cdouble, Ptr{Cint}, Cint, Cdouble,
+         Ref{SolverOptions}, Ref{CChiralOptions}),
+        out, gauge, fermion_id(fermion), mass, bc, count_arg(maxiter), tolerance, opts, config)
+    rc == 1 && throw(ArgumentError("invalid or inconsistent Bridge++ wall or overlap parameters"))
+    check_status(rc, :bridge_chiral_solver)
+    handle == C_NULL && (ctx.handles += 1)
+    return out[]
+end
+
+function create_solver(ctx, gauge, fermion, csw, kappa, bc, maxiter, tolerance, opts::SolverOptions, ch=nothing)
     require_fermions(ctx)
+    isnothing(ch) || return chiral_solver(ctx, gauge, C_NULL, fermion, kappa, bc, maxiter, tolerance, opts, ch)
     out = Ref{Ptr{Cvoid}}(C_NULL)
     rc = ccall(symbol(ctx, :bridge_solver_create_fermion), Cint,
         (Ref{Ptr{Cvoid}}, Ptr{Cvoid}, Cint, Cdouble, Cdouble, Ptr{Cint}, Cint, Cdouble, Ref{SolverOptions}),

@@ -17,6 +17,12 @@ const D = LatticeDiracOperators.Dirac_operators
     grid = n == 4 ? (2, 2, 1, 1) : (1, 1, 1, n)
     dims = (4, 4, 4, 8)
     pn = dims .÷ grid
+    wall = DomainwallFermion_5D_Bridge(3, dims..., 4; PEs=grid, comm)
+    wall[2,1,1,1,1,3,4] = 2 + 3im
+    @test bridge_buffer(wall)[2,3,1,1,1,1,4] == 2 + 3im
+    @test bridge_buffer(to_bridge(from_bridge(wall))) == wall.f
+    @test norm(wall)^2 ≈ 13n
+    @test_throws DimensionMismatch bridge_fermion(zeros(ComplexF64,3,4,2,2,2,2,1); comm)
     coords = Tuple(CartesianIndices(grid)[C.comm_rank(comm) + 1]) .- 1
     ranges = ntuple(d -> (coords[d]*pn[d]+1):((coords[d]+1)*pn[d]), 4)
     k = 1:(12 * prod(dims))

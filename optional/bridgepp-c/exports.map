@@ -1,5 +1,13 @@
 BRIDGE_FERMION_1 {
   global:
+    bridge_chiral_solver;
+    bridge_wall_allocate;
+    bridge_wall_force_udiv;
+    bridge_wall_source;
+    bridge_overlap_modes;
+    bridge_overlap_select;
+    bridge_overlap_sign;
+    bridge_overlap_sign_native;
     bridge_fermion_abi_version;
     bridge_fermion_device_view;
     bridge_fermion_allocate;

@@ -1,6 +1,6 @@
 import Gaugefields: BridgePP, to_bridge, to_bridge_native, copy_bridge!, bridge_handle
 
-const _StandardSpinor = Union{WilsonFermion_4D_Bridge,StaggeredFermion_4D_Bridge}
+const _StandardSpinor = Union{_WallField,WilsonFermion_4D_Bridge,StaggeredFermion_4D_Bridge}
 BridgePP.field_location(x::_StandardSpinor) = x
 
 """Owned Bridge++ fermion storage. Wilson and Clover share the four-spinor layout."""
@@ -58,6 +58,7 @@ function copy_bridge!(dst::StaggeredFermion_4D_Bridge, src::BridgeNativeFermion{
 end
 
 function to_bridge(native::BridgeNativeFermion{F}) where {F}
+    F isa Int && return copy_bridge!(_standard_buffer(native),native)
     ctx = native.context
     data = Array{ComplexF64}(undef, 3, F === :Staggered ? 1 : 4, ctx.PN...)
     return copy_bridge!(bridge_fermion(data; ctx.PEs, ctx.comm), native)
@@ -111,6 +112,7 @@ end
 const _BridgeSpinor = Union{BridgeNativeFermion,_StandardSpinor}
 
 function setindex_global!(a::_BridgeSpinor, v, c, x, y, z, t, spin)
+    length(size(a)) == 6 || throw(ArgumentError("supply the fifth coordinate of a wall spinor"))
     layout = a isa BridgeNativeFermion ? a.context : a
     pos = (x, y, z, t)
     checkbounds(Bool, CartesianIndices((first(size(a)), (layout.PN .* layout.PEs)..., last(size(a)))),
@@ -137,9 +139,9 @@ function substitute_fermion!(b::_StandardSpinor, values::AbstractVector)
 end
 
 Base.eltype(::Type{<:BridgeNativeFermion}) = ComplexF64
-Base.size(x::BridgeNativeFermion{F}) where {F} = (3, x.context.PN..., F === :Staggered ? 1 : 4)
+Base.size(x::BridgeNativeFermion{F}) where {F} = F isa Int ? (3, x.context.PN...,4,F) : (3, x.context.PN..., F === :Staggered ? 1 : 4)
 Base.length(x::BridgeNativeFermion) = prod(size(x))
-Base.size(x::_BridgeSpinor, d::Integer) = d > 6 ? 1 : size(x)[d]
+Base.size(x::_BridgeSpinor, d::Integer) = d > length(size(x)) ? 1 : size(x)[d]
 Base.firstindex(::_BridgeSpinor, d...) = 1
 Base.lastindex(x::_BridgeSpinor) = length(x)
 Base.lastindex(x::_BridgeSpinor, d::Integer) = size(x, d)
@@ -151,6 +153,7 @@ end
 function _standard_buffer(x::BridgeNativeFermion)
     bridge_handle(x)
     ctx = x.context
+    length(size(x)) == 7 && return bridge_fermion(zeros(ComplexF64, 3,4,ctx.PN...,last(size(x))); ctx.PEs,ctx.comm)
     return bridge_fermion(zeros(ComplexF64, 3, last(size(x)), ctx.PN...); ctx.PEs, ctx.comm)
 end
 
@@ -159,6 +162,10 @@ set_wing_fermion!(::BridgeNativeFermion, args...) = nothing
 
 # Scalar access uses Julia's spin-last linear order and is local to the rank.
 function _native_index(x, I...)
+    if length(size(x)) == 7
+        c,i,j,k,t,s,l = Tuple(CartesianIndices(size(x))[I...])
+        return LinearIndices((3,4,x.context.PN...,last(size(x))))[c,s,i,j,k,t,l]
+    end
     c, i, j, k, t, s = Tuple(CartesianIndices(size(x))[I...])
     return LinearIndices((3, last(size(x)), x.context.PN...))[c, s, i, j, k, t]
 end
@@ -186,7 +193,7 @@ end
 clear_fermion!(y::BridgeNativeFermion) = LinearAlgebra.axpby!(0, y, 0, y)
 substitute_fermion!(y::BridgeNativeFermion, x::BridgeNativeFermion) =
     LinearAlgebra.axpby!(1, x, 0, y)
-const _JuliaSpinor{NC} = Union{Dirac_operators.WilsonFermion_4D{NC},
+const _JuliaSpinor{NC} = Union{_WallField{NC},_WallLattice{NC},Dirac_operators.WilsonFermion_4D{NC},
                                StaggeredFermion_4D_MPILattice{NC},StaggeredFermion_4D_Bridge{NC}}
 substitute_fermion!(y::BridgeNativeFermion, x::_JuliaSpinor) =
     copy_bridge!(y, x isa _StandardSpinor ? x : to_bridge(x))
@@ -205,3 +212,45 @@ function add_fermion!(y::BridgeNativeFermion{F}, a::Number, x::BridgeNativeFermi
     LinearAlgebra.axpy!(a, x, y)
     return LinearAlgebra.axpy!(b, z, y)
 end
+
+function _native_wall(ctx, L5)
+    out = Ref{Ptr{Cvoid}}(C_NULL)
+    rc = ccall(BridgePP.symbol(ctx, :bridge_wall_allocate), Cint,
+               (Ref{Ptr{Cvoid}}, Cint), out, L5)
+    BridgePP.check_status(rc, :bridge_wall_allocate)
+    ctx.handles += 1
+    return BridgeNativeFermion{Int(L5),typeof(ctx)}(ctx, out[])
+end
+function copy_bridge!(n::BridgeNativeFermion, x::_WallField)
+    size(n) == size(x) || throw(DimensionMismatch("wrong wall shape"))
+    _transfer_spinor!(n, x, :bridge_fermion_write)
+    return n
+end
+function copy_bridge!(x::_WallField, n::BridgeNativeFermion)
+    size(n) == size(x) || throw(DimensionMismatch("wrong wall shape"))
+    _transfer_spinor!(n, x, :bridge_fermion_read)
+    return x
+end
+function to_bridge_native(x::_WallField, ctx::BridgeContext)
+    BridgePP.checked_buffer(ctx,x)
+    n = _native_wall(ctx,x.L5)
+    try
+        return copy_bridge!(n,x)
+    catch
+        close(n)
+        rethrow()
+    end
+end
+
+function setindex_global!(a::_BridgeSpinor, v, c, x, y, z, t, spin, layer)
+    layout = a isa BridgeNativeFermion ? a.context : a
+    pos = (x,y,z,t)
+    dims = (3, (layout.PN .* layout.PEs)..., 4, size(a,7))
+    length(size(a)) == 7 && checkbounds(Bool, CartesianIndices(dims), c, pos..., spin, layer) ||
+        throw(BoundsError(a, (c, pos..., spin, layer)))
+    loc = pos .- layout.coords .* layout.PN
+    all(d -> 1 <= loc[d] <= layout.PN[d], 1:4) && (a[c, loc..., spin, layer] = v)
+    return v
+end
+setvalue_fermion!(a::_BridgeSpinor, v, c, x, y, z, t, s, l) =
+    setindex_global!(a, v, c, x, y, z, t, s, l)

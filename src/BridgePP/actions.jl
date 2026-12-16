@@ -6,22 +6,28 @@ struct BridgeFermiAction{D,F} <: FermiAction{4,D,F,BridgeNativeGaugefield}
     rational::Union{Nothing,_BridgeRHMC}
 end
 
-function FermiAction(D::BridgeDiracOperator, parameters; covneuralnet=nothing)
-    bridge_handle(D.solver)
+_raw_dirac(D::BridgeDiracOperator) = D
+_raw_dirac(D::BridgeWallOperator) = D.D5DW
+function FermiAction(D::Union{BridgeDiracOperator,BridgeWallOperator}, parameters; covneuralnet=nothing)
+    d = _raw_dirac(D)
+    bridge_handle(d.solver)
+    d.solver.fermion === :Overlap && throw(ArgumentError("no Bridge++ overlap force is available"))
+    _iswall(d.solver.fermion) && !(D isa BridgeWallOperator) &&
+        throw(ArgumentError("pass the complete wall operator including the Pauli-Villars factor"))
     isnothing(covneuralnet) || throw(ArgumentError("pass a link smearing to PseudofermionMDAction(action, phi, smearing)"))
-    stag = D.solver.fermion === :Staggered
+    stag = d.solver.fermion === :Staggered
     nf = get(parameters, "Nf", stag ? nothing : 2)
     backend = get(parameters, "force_backend", :BridgePP)
     code = backend === :BridgePP ? 0 : backend === :JACC ? 1 : 2
     flavors = nf isa Integer && nf in (1, 2, 4, 8) ? Int(nf) : 0
-    _bridge_collective_choice(D.solver.context, 3*flavors + code, "flavor count or force backend")
+    _bridge_collective_choice(d.solver.context, 3*flavors + code, "flavor count or force backend")
     nf isa Integer || throw(ArgumentError("expected an integer flavor count Nf"))
     if stag
         nf in (1, 2, 4, 8) || throw(ArgumentError("set staggered Nf to 1, 2, 4 or 8"))
-        all(iseven, D.solver.context.PN .* D.solver.context.PEs) ||
+        all(iseven, d.solver.context.PN .* d.solver.context.PEs) ||
             throw(ArgumentError("staggered HMC requires even global extents"))
     else
-        nf == 2 || throw(ArgumentError("Wilson and Wilson-Clover require Nf=2"))
+        nf == 2 || throw(ArgumentError("Wilson, Wilson-Clover and wall actions require Nf=2"))
     end
     backend in (:BridgePP, :JACC) || throw(ArgumentError("expected force_backend=:BridgePP or :JACC"))
     if backend === :JACC && !(stag && nf in (1, 2))
@@ -30,12 +36,12 @@ function FermiAction(D::BridgeDiracOperator, parameters; covneuralnet=nothing)
     rational = if stag && nf in (1, 2)
         _BridgeRHMC(Rhmc.RHMC(nf//16; n=15), Rhmc.RHMC(nf//8; n=10), 0.0004, 64.0, 42)
     end
-    return BridgeFermiAction{typeof(D),typeof(D.source)}(D, nf, backend, rational)
+    return BridgeFermiAction{typeof(D),typeof(d.source)}(D, nf, backend, rational)
 end
 
 function PseudofermionMDAction(action::BridgeFermiAction, phi, smearing)
     pf = PseudofermionMDAction{typeof(action),typeof(phi),typeof(smearing)}(action, phi, smearing)
-    return BridgePseudofermionMDAction(pf, nothing, action.diracoperator.solver)
+    return BridgePseudofermionMDAction(pf, nothing, _raw_dirac(action.diracoperator).solver)
 end
 
 function gauss_sampling_in_action!(noise::Union{_JuliaSpinor,BridgeNativeFermion}, U, action::BridgeFermiAction; kwargs...)

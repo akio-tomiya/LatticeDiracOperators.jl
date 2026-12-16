@@ -10,6 +10,9 @@ export JULIA_PROJECT=/path/to/julia-environment
 export OMP_NUM_THREADS=1
 lib=/path/to/libbridge_ldo.so
 julia test_julia_serial.jl "$lib"
+julia test_chiral.jl "$lib"
+julia test_chiral_solvers.jl "$lib"
+julia test_overlap.jl "$lib"
 julia test_julia_wilson.jl "$lib"
 julia test_julia.jl "$lib"
 julia test_clover.jl "$lib"

@@ -2,6 +2,9 @@
 
 ## v1.1.10
 
+- Add Bridge++ Shamir, Möbius and generalized domain-wall solves, physical
+  propagators and two-flavor HMC with optional link smearing.
+- Add Bridge++ overlap solves, sign evaluation and low-mode projection.
 - Require Gaugefields.jl v1.1.18 or later in the v1 series. Add an optional
   combined gauge and fermion wrapper for unmodified Bridge++ builds.
 - Add standard Wilson and staggered spinors and conversions between Julia

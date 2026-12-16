@@ -11,7 +11,7 @@ include $(GF)/wrapper.mk
 all: $(LIB) $(DIR)/test_wilson $(DIR)/example
 
 SOURCES := $(GF)/src/bridge_c.cpp src/bridge_fermion.cpp
-HEADERS := $(GF)/include/bridge_c.h $(GF)/src/bridge_internal.hpp include/bridge_fermion_c.h
+HEADERS := src/chiral.hpp $(GF)/include/bridge_c.h $(GF)/src/bridge_internal.hpp include/bridge_fermion_c.h
 ifeq ($(BACKEND),gpu)
 # The kernel instantiation headers are distributed with the source tree.
 BRIDGE_ACCEL_SRC ?= $(abspath $(BRIDGE)/../src/lib_alt_Accel/BridgeOpenACC/src)

@@ -4,8 +4,9 @@ export BridgeDiracOperator
     BridgeDiracOperator(U, ctx::BridgeContext; kappa, kwargs...)
     BridgeDiracOperator(g::BridgeNativeGaugefield; kappa, kwargs...)
 
-Create a Wilson, Wilson-Clover or Staggered operator with a private copy of the links and the options
-of [`BridgeSolver`](@ref). Use `set_gauge!(D, U)` after updating the links.
+Create a Bridge++ operator with a private copy of the links and the options
+of [`BridgeSolver`](@ref). Wall families return [`BridgeWallOperator`](@ref)
+with raw factors `D5DW` and `D5DW_PV`. Use `set_gauge!(D, U)` after updating the links.
 `D'` and `DdagD_operator(D)` borrow the solver and its work buffers.
 For Staggered pass `fermion=:Staggered, mass=...` instead of `kappa`.
 For direct CG pass `solver=:CG` and solve with `solve_DinvX!(x, D' * D, b)`.
@@ -25,7 +26,7 @@ struct BridgeDiracOperator{S,F,N} <: Dirac_operator{4}
 end
 
 function _bridge_operator(s, b, x, tmp, device_transfer)
-    family = b.NG == 1 ? :Staggered : :Wilson
+    family = b isa _WallField ? b.L5 : b.NG == 1 ? :Staggered : :Wilson
     native = BridgeNativeFermion{family,typeof(s.context)}[]
     return BridgeDiracOperator(s, b, x, tmp, device_transfer, native)
 end
@@ -34,7 +35,8 @@ end
 function _native_buffers(D)
     bridge_handle(D.solver)
     while length(D.native) < 3
-        push!(D.native, _native_spinor(D.solver.context, D.source.NG))
+        push!(D.native, D.source isa _WallField ? _native_wall(D.solver.context, D.source.L5) :
+                         _native_spinor(D.solver.context, D.source.NG))
     end
     return D.native
 end
@@ -48,6 +50,9 @@ end
 function BridgeDiracOperator(links::BridgeNativeGaugefield; device_transfer::Bool=false, kwargs...)
     ctx = links.context
     _bridge_collective_choice(ctx, device_transfer, "device_transfer")
+    if _iswall(get(kwargs,:fermion,:Wilson))
+        return _wall_operator(links, device_transfer; kwargs...)
+    end
     ns = get(kwargs, :fermion, :Wilson) === :Staggered ? 1 : 4
     b = bridge_fermion(Array{ComplexF64}(undef, 3, ns, ctx.PN...); ctx.PEs, ctx.comm)
     x, tmp = similar(b), similar(b)
@@ -96,7 +101,7 @@ function Base.close(D::BridgeDiracOperator)
     close(D.solver)
 end
 function Base.size(D::BridgeDiracOperator)
-    n = 3 * D.source.NG * prod(D.solver.context.PN .* D.solver.context.PEs)
+    n = 3 * D.source.NG * size(D.source,7) * prod(D.solver.context.PN .* D.solver.context.PEs)
     return (n, n)
 end
 Base.size(A::BridgeAdjoint) = size(A.parent)
@@ -125,7 +130,12 @@ function _check_bridge_spinor(D, field)
         _solver_field(D.solver, field)
         size(field) == size(D.source) || throw(DimensionMismatch("wrong spinor family"))
     else
+        (D.source isa _WallField) == (field isa Union{_WallField,_WallLattice}) ||
+            throw(DimensionMismatch("wrong spinor dimension"))
         Dirac_operators._check_spinor(D.source, field)
+        if field isa _WallLattice
+            all(D.solver.boundary .== field.f.phases[1:4]) || throw(ArgumentError("boundary mismatch"))
+        end
         if field isa Union{WilsonFermion_4D_MPILattice,StaggeredFermion_4D_MPILattice}
             all(D.solver.boundary .== field.f.phases) ||
                 throw(ArgumentError("Fermion boundary signs differ from the Bridge++ solver"))
@@ -301,9 +311,9 @@ function (D::BridgeDiracOperator)(links::BridgeNativeGaugefield)
     g = _solver_field(s, links)
     b, x, tmp = similar(D.source), similar(D.solution), similar(D.work)
     handle = BridgeFermionAPI.create_solver(s.context, g, s.fermion, s.csw,
-        something(s.mass, s.kappa), collect(s.boundary), s.maxiter, s.tolerance, s.options)
+        something(s.mass, s.kappa), collect(s.boundary), s.maxiter, s.tolerance, s.options, s.chiral)
     solver = BridgeSolver(s.context, handle, s.fermion, s.csw, s.kappa, s.mass,
-                          s.method, s.maxiter, s.tolerance, s.boundary, s.options)
+                          s.method, s.maxiter, s.tolerance, s.boundary, s.options, s.chiral, 0)
     return _bridge_operator(solver, b, x, tmp, D.device_transfer)
 end
 
@@ -318,34 +328,44 @@ function Dirac_operators._bridge_dirac_operator(U, x, p; normal=false)
     ctx = get(p, "context", nothing)
     ctx isa BridgeContext || throw(ArgumentError("supply an explicit BridgeContext as context"))
     x isa Union{_JuliaSpinor,BridgeNativeFermion} ||
-        throw(ArgumentError("expected a four-dimensional Wilson or staggered spinor"))
+        throw(ArgumentError("expected a Wilson, staggered or wall spinor"))
     name = p["Dirac_operator"]
     family = if name == "WilsonClover" || (name == "Wilson" && get(p, "hasclover", false))
         :Clover
+    elseif name in ("Domainwall","MobiusDomainwall","GeneralizedDomainwall","Overlap")
+        Symbol(name)
     elseif name == "Wilson"
         :Wilson
     elseif name == "staggered"
         :Staggered
     else
-        throw(ArgumentError("Bridge++ supports Wilson, WilsonClover and staggered"))
+        throw(ArgumentError("unsupported Bridge++ family $name"))
     end
     get(p, "r", 1) == get(p, "factor", 1) == 1 && !get(p, "Donly", false) ||
         throw(ArgumentError("Bridge++ requires the full operator with r=factor=1"))
     haskey(p, "eps_CG") && !haskey(p, "tolerance") &&
         throw(ArgumentError("set a relative tolerance for Bridge++ instead of eps_CG"))
-    method = get(p, "solver", get(p, "method_CG", normal ? :CG : :BiCGStab))
+    method = get(p, "solver", get(p, "method_CG", normal && !_iswall(family) ? :CG : :BiCGStab))
     index = findfirst(m -> lowercase(string(m)) == lowercase(string(method)), BridgeFermionAPI.solver_methods)
     isnothing(index) && throw(ArgumentError("unsupported Bridge++ solver $method"))
     solver = BridgeFermionAPI.solver_methods[index]
-    field_bc = x isa Union{WilsonFermion_4D_MPILattice,StaggeredFermion_4D_MPILattice} ?
+    field_bc = x isa _WallLattice ? x.f.phases[1:4] : x isa Union{WilsonFermion_4D_MPILattice,StaggeredFermion_4D_MPILattice} ?
                x.f.phases : (1, 1, 1, -1)
+    extra = if _iswall(family)
+        (:M, :b, :c, :bs, :cs, :as, :L5)
+    elseif family === :Overlap
+        (:M, :lower_bound, :upper_bound, :sign_maxiter, :sign_tolerance, :number_of_poles)
+    else
+        ()
+    end
     options = (; (key => p[string(key)] for key in
         (:preconditioner, :inner_solver, :inner_precision, :inner_maxiter,
-         :inner_tolerance, :krylov_dim) if haskey(p, string(key)))...)
+         :inner_tolerance, :krylov_dim, extra...) if haskey(p, string(key)))...)
+    uses_mass = _iswall(family) || family in (:Staggered,:Overlap)
     D = BridgeDiracOperator(U, ctx; fermion=family, solver,
         device_transfer=get(p, "device_transfer", false),
-        mass=family === :Staggered ? p["mass"] : nothing,
-        kappa=family === :Staggered ? nothing : get(p, "κ", get(p, "kappa", nothing)),
+        mass=uses_mass ? p["mass"] : nothing,
+        kappa=uses_mass ? nothing : get(p, "κ", get(p, "kappa", nothing)),
         csw=family === :Clover ? get(p, "cSW", get(p, "csw", 1.5612)) : 0.0,
         maxiter=get(p, "maxiter", get(p, "MaxCGstep", 1000)),
         tolerance=get(p, "tolerance", 1e-12),
@@ -356,5 +376,5 @@ function Dirac_operators._bridge_dirac_operator(U, x, p; normal=false)
         close(D)
         rethrow()
     end
-    return normal ? BridgeNormal(D, true) : D
+    return normal ? (_iswall(family) ? BridgeWallNormal(D,true) : BridgeNormal(D,true)) : D
 end

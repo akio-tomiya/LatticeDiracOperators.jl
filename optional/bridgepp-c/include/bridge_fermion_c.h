@@ -94,13 +94,40 @@ enum BridgeMethod {
 enum BridgePreconditioner {
     BRIDGE_NONE = 0, BRIDGE_MIXED_PRECISION = 1, BRIDGE_EVEN_ODD = 2
 };
-enum BridgeFermionKind { BRIDGE_WILSON = 0, BRIDGE_WILSON_CLOVER = 1, BRIDGE_STAGGERED = 2 };
+enum BridgeFermionKind { BRIDGE_WILSON = 0, BRIDGE_WILSON_CLOVER = 1, BRIDGE_STAGGERED = 2,
+                         BRIDGE_DOMAINWALL = 3, BRIDGE_MOBIUS = 4, BRIDGE_OVERLAP = 5, BRIDGE_GENERALIZED_WALL = 6 };
 typedef struct BridgeSolverOptions {
     int method, preconditioner;
     int inner_method, inner_max_iterations;
     double inner_tolerance;
     int krylov_dim; /* GMRES(m) or BiCGStab(L) only. */
 } BridgeSolverOptions;
+
+/* Use positive height and the Bridge++ coefficients. Standard wall fields
+   have 24 * local_volume * layers doubles with the layer outermost.
+   Overlap uses one layer. Bounds refer to the normalized Wilson kernel. */
+typedef struct BridgeChiralOptions {
+    int layers, poles, sign_maxiter;
+    double height, b, c, lower, upper, sign_tolerance;
+    /* Two arrays of length layers for BRIDGE_GENERALIZED_WALL only. */
+    const double *bs, *cs;
+} BridgeChiralOptions;
+int bridge_wall_allocate(BridgeFermion **out, int layers);
+/* Pass a null gauge to replace an existing solver on its current links. */
+int bridge_chiral_solver(BridgeSolver **out, const BridgeGauge *gauge, int family,
+                         double mass, const int boundary[4], int maxiter, double tolerance,
+                         const BridgeSolverOptions *opts, const BridgeChiralOptions *chiral);
+int bridge_wall_force_udiv(BridgeSolver *s, BridgeSolver *pv, double *out, size_t bytes,
+                           const double *solution, const double *phi);
+int bridge_wall_source(BridgeSolver *s, double *data, size_t bytes);
+/* Store eigenvectors on s until its next gauge or parameter update.
+   values must hold wanted doubles. The threshold must exclude at least one
+   converged Ritz value for the upstream eigensolver to terminate normally. */
+int bridge_overlap_modes(BridgeSolver *s, int wanted, int work, int iterations, double tol,
+                         double threshold, const double *seed, double *values, int *count);
+int bridge_overlap_select(BridgeSolver *s, int n);
+int bridge_overlap_sign_native(BridgeSolver *s, BridgeFermion *out, const BridgeFermion *source);
+int bridge_overlap_sign(BridgeSolver *s, double *out, const double *source);
 
 /* Local query after initialization. Returns 1 for available combinations. */
 int bridge_solver_supported(int method, int preconditioner, int inner_method);

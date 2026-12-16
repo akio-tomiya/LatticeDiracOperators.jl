@@ -1,4 +1,4 @@
-_bridge_physics(s) = (something(s.mass, s.kappa), s.csw, s.boundary)
+_bridge_physics(s) = (something(s.mass, s.kappa), s.csw, s.boundary, s.chiral)
 
 """
     BridgePseudofermionMDAction(pf::PseudofermionMDAction, gauge, solver)
@@ -26,7 +26,7 @@ mutable struct BridgePseudofermionMDAction{P,G,S}
     const gauge::G
     const solver::S
     rational::Union{Nothing,_BridgeRHMC}
-    sampled_parameters::Union{Nothing,Tuple{Float64,Float64,NTuple{4,Cint}}}
+    sampled_parameters::Union{Nothing,Tuple{Float64,Float64,NTuple{4,Cint},Union{Nothing,BridgeFermionAPI.ChiralOptions}}}
     solves::Int
     max_residual::Float64
 
@@ -37,7 +37,7 @@ mutable struct BridgePseudofermionMDAction{P,G,S}
         action = pf.action
         _check_bridge_smearing(solver.context, pf.smearing)
         if isnothing(gauge)
-            action isa BridgeFermiAction && action.diracoperator.solver === solver || throw(ArgumentError("expected a matching Bridge++ action"))
+            action isa BridgeFermiAction && _raw_dirac(action.diracoperator).solver === solver || throw(ArgumentError("expected a matching Bridge++ action"))
             _check_bridge_spinor(action.diracoperator, pf.pseudofermion)
             return new{typeof(pf),Nothing,typeof(solver)}(
                 pf, nothing, solver, action.rational, _bridge_physics(solver), 0, 0.0)
@@ -190,8 +190,16 @@ function _sample_bridge!(a, U, noise)
     end
     operation = a.solver.fermion === :Staggered && a.pf.action.Nf == 4 ?
                 :bridge_staggered_even_adjoint : :bridge_apply_adjoint
-    _upload_bridge_links!(a, to_bridge(U))
     D = a.action.diracoperator
+    if D isa BridgeWallOperator
+        set_gauge!(D,U)
+        mul!(a.pseudofermion,D',noise)
+        a.solves = 0
+        a.max_residual = 0
+        a.sampled_parameters = _bridge_physics(a.solver)
+        return a
+    end
+    _upload_bridge_links!(a, to_bridge(U))
     native = a.action isa BridgeFermiAction && D.device_transfer &&
              operation !== :bridge_staggered_even_adjoint
     if native
@@ -232,7 +240,7 @@ function md_action_workspace(a::BridgePseudofermionMDAction, U)
     b = if a.action isa BridgeFermiAction
         D = a.action.diracoperator
         _check_bridge_spinor(D, a.pseudofermion)
-        similar(D.source)
+        similar(_raw_dirac(D).source)
     else
         to_bridge(a.pseudofermion)
     end
@@ -241,7 +249,7 @@ function md_action_workspace(a::BridgePseudofermionMDAction, U)
     BridgePP.checked_buffer(a.solver.context, links)
     jacc = _jacc_force(a) ? _jacc_force_workspace(a, U) : nothing
     smear = _bridge_smearing_workspace(a.smearing, U)
-    temp = isnothing(jacc) && isnothing(smear) ? nothing : similar(U[1])
+    temp = isnothing(jacc) && isnothing(smear) && !_iswall(a.solver.fermion) ? nothing : similar(U[1])
     return (; links, b, y=similar(b), x=similar(b), derivative=map(similar, U), jacc, smear, temp)
 end
 
@@ -258,8 +266,21 @@ function _bridge_md_solution!(a, U, w; force=false, unprojected=false)
     a.sampled_parameters == _bridge_physics(a.solver) ||
         throw(ArgumentError("refresh the pseudofermion after changing physical or rational parameters"))
     copy_configuration!(w.links, U)
-    _upload_bridge_links!(a, w.links)
     D = a.action.diracoperator
+    if D isa BridgeWallOperator
+        set_gauge!(D,w.links)
+        substitute_fermion!(w.b,a.pseudofermion)
+        r = solve_DinvX!(w.y,D',w.b)
+        a.solves += 1
+        a.max_residual = max(a.max_residual,r.residual)
+        if force
+            r = _wall_inverse!(w.x,D.D5DW,w.y,false)
+            a.solves += 1
+            a.max_residual = max(a.max_residual,r.residual)
+        end
+        return w.y
+    end
+    _upload_bridge_links!(a, w.links)
     if force && _jacc_force(a)
         src = first(_native_buffers(D))
         _stage_native!(D, src, a.pseudofermion, true)
@@ -289,7 +310,7 @@ function md_potential(a::BridgePseudofermionMDAction, U, w)
               first(_native_buffers(a.action.diracoperator)) : y
         return real(LinearAlgebra.dot(lhs, y))
     end
-    value = if isnothing(a.rational) && a.solver.method === :CG
+    value = if !_iswall(a.solver.fermion) && isnothing(a.rational) && a.solver.method === :CG
         sum(i -> real(conj(w.b.f[i]) * w.x.f[i]), eachindex(w.b.f))
     else
         sum(abs2, bridge_buffer(y))
@@ -322,7 +343,14 @@ function _jacc_staggered_derivative!(a, U, w)
 end
 
 function _bridge_host_force!(a, w; unprojected=false)
-    if isnothing(a.rational)
+    if _iswall(a.solver.fermion)
+        pv = a.action.diracoperator.D5DW_PV.solver
+        links = bridge_buffer(w.links)
+        rc = ccall(BridgePP.symbol(a.solver.context,:bridge_wall_force_udiv),Cint,
+                   (Ptr{Cvoid},Ptr{Cvoid},Ptr{ComplexF64},Csize_t,Ptr{ComplexF64},Ptr{ComplexF64}),
+                   bridge_handle(a.solver),bridge_handle(pv),links,sizeof(links),w.x.f,w.b.f)
+        BridgePP.check_status(rc,:bridge_wall_force_udiv)
+    elseif isnothing(a.rational)
         a.solver.method === :CG || _bridge_invert!(w.x, a, w.y)
         BridgeFermionAPI.fermion_force!(a.solver.context, bridge_handle(a.solver),
                                         bridge_buffer(w.links), bridge_buffer(w.x); unprojected)
@@ -342,7 +370,7 @@ function md_force!(force, a::BridgePseudofermionMDAction, U, w)
     length(force) == length(U) == length(w.derivative) == 4 ||
         throw(DimensionMismatch("expected four directions for Bridge++ MD"))
     V = _bridge_md_links!(a, U, w)
-    if !isnothing(w.smear) || _jacc_force(a)
+    if !isnothing(w.smear) || _jacc_force(a) || _iswall(a.solver.fermion)
         gradient = _bridge_link_derivative!(a, V, w)
         thin = _bridge_pullback!(w.smear, gradient, U)
         for mu in eachindex(U)

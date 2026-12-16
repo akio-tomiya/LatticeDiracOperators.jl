@@ -1,6 +1,6 @@
 # LatticeDiracOperators
 
-Version 1.1.10 adds [operator parameter updates](docs/src/highlevelapi.md#update-an-operator) and [optional Bridge++ support](optional/bridgepp-c/bridge.md) for Wilson, Wilson-Clover and staggered solves, HMC and staggered RHMC. See [changes.md](changes.md#v1110).
+Version 1.1.10 adds [operator parameter updates](docs/src/highlevelapi.md#update-an-operator) and [optional Bridge++ support](optional/bridgepp-c/bridge.md) for Wilson, Wilson-Clover, staggered, domain-wall, Möbius and overlap solves, HMC and staggered RHMC. See [changes.md](changes.md#v1110).
 
 [![CI](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://akio-tomiya.github.io/LatticeDiracOperators.jl/dev/)

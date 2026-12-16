@@ -74,7 +74,10 @@ function Initialize_pseudofermion_fields(u::Gaugefields.Gaugefields_4D_Bridge,
     if lowercase(family) == "staggered"
         return StaggeredFermion_4D_Bridge(u.NC, u.NX, u.NY, u.NZ, u.NT; u.PEs, u.comm, kwargs...)
     end
-    family in ("Wilson", "WilsonClover") || throw(ArgumentError("expected Wilson, WilsonClover or staggered"))
+    if family in ("Domainwall", "MobiusDomainwall", "GeneralizedDomainwall")
+        return bridge_fermion(zeros(ComplexF64, 3, 4, u.PN..., get(kwargs, :L5, 2)); u.PEs, u.comm)
+    end
+    family in ("Wilson", "WilsonClover", "Overlap") || throw(ArgumentError("expected Wilson, WilsonClover or staggered"))
     return Initialize_WilsonFermion(u; kwargs...)
 end
 

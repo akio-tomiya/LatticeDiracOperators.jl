@@ -1,4 +1,4 @@
-const _LatticeSpinor = Union{WilsonFermion_4D_MPILattice,StaggeredFermion_4D_MPILattice}
+const _LatticeSpinor = Union{_WallLattice,WilsonFermion_4D_MPILattice,StaggeredFermion_4D_MPILattice}
 
 _bridge_device_view(array, native) = nothing
 
@@ -36,11 +36,14 @@ end
 function _bridge_device_transfer!(native, field, upload)
     ctx, f = native.context, field.f
     bridge_handle(native)
-    valid = field.NC == 3 && field.NG == last(size(native)) && f.PN == ctx.PN &&
+    valid = field isa _WallLattice ?
+            (size(native) == (3, ctx.PN...,4,field.L5) && f.PN == (ctx.PN...,field.L5) &&
+             f.dims == (ctx.PEs...,1) && (prod(ctx.PEs)==1 || f.comm == ctx.comm)) :
+            length(size(native)) == 6 && field.NC == 3 && field.NG == last(size(native)) && f.PN == ctx.PN &&
             f.dims == ctx.PEs && (prod(ctx.PEs) == 1 || f.comm == ctx.comm)
     # All ranks must agree before entering a collective host fallback. In a
     # multidimensional grid some ranks may already be in lexical order.
-    view = valid && f.coords == ctx.coords ? _bridge_device_view(f.A, native) : nothing
+    view = valid && f.coords[1:4] == ctx.coords ? _bridge_device_view(f.A, native) : nothing
     ranks = prod(ctx.PEs)
     missing = valid ? Int(isnothing(view)) : ranks + 1
     if ranks > 1
@@ -50,7 +53,12 @@ function _bridge_device_transfer!(native, field, upload)
     iszero(missing) || return false
     data, width = view
     GC.@preserve native field begin
-        JACC.parallel_for(prod(f.PN), _bridge_device_site!, data, width, f.A, f.indexer, f.nw, upload)
+        if field isa _WallLattice
+            JACC.parallel_for(prod(f.PN), _wall_device_site!, data, width, f.A, f.indexer,
+                              f.nw, upload, prod(ctx.PN), field.L5)
+        else
+            JACC.parallel_for(prod(f.PN), _bridge_device_site!, data, width, f.A, f.indexer, f.nw, upload)
+        end
         JACC.synchronize()
     end
     if !upload
@@ -79,7 +87,7 @@ end
 function to_bridge_native(x::_LatticeSpinor, ctx::BridgeContext; device_transfer=false)
     _bridge_collective_choice(ctx, device_transfer, "device_transfer")
     device_transfer || return to_bridge_native(to_bridge(x), ctx)
-    native = _native_spinor(ctx, x.NG)
+    native = x isa _WallLattice ? _native_wall(ctx,x.L5) : _native_spinor(ctx, x.NG)
     try
         return copy_bridge!(native, x)
     catch
@@ -109,6 +117,27 @@ function _stage_native!(D, native, field, upload)
     else
         copy_bridge!(D.solution, native)
         substitute_fermion!(field, D.solution)
+    end
+    return nothing
+end
+
+@inline function _wall_device_site!(site, data, width, field, indexer, nw, upload, volume, L5)
+    pos = LatticeMatrices.delinearize(indexer,site,nw)
+    l, v = divrem(site-1,volume)
+    block, lane = divrem(v,width)
+    scale = inv(sqrt(2.0))
+    @inbounds for s in 1:2, c in 1:3
+        i = lane + 1 + width*(2*(c-1+3*(s-1)) + 24*(l + L5*block))
+        j = i + 12*width
+        if upload
+            a, b = field[c,s,pos...], field[c,s+2,pos...]
+            u, v2 = (a-b)*scale, (a+b)*scale
+            data[i], data[i+width] = real(u), imag(u)
+            data[j], data[j+width] = real(v2), imag(v2)
+        else
+            u, v2 = complex(data[i],data[i+width]), complex(data[j],data[j+width])
+            field[c,s,pos...], field[c,s+2,pos...] = (u+v2)*scale, (v2-u)*scale
+        end
     end
     return nothing
 end

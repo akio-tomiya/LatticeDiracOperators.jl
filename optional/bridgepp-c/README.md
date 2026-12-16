@@ -228,12 +228,19 @@ mpirun -n 2 julia ../../test/bridgepp/test_clover.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_normal.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_parameters.jl "$lib"
 mpirun -n 2 julia ../../test/bridgepp/test_staggered_hmc.jl "$lib"
+julia ../../test/bridgepp/test_chiral.jl "$lib"
+julia ../../test/bridgepp/test_chiral_solvers.jl "$lib"
+julia ../../test/bridgepp/test_overlap.jl "$lib"
 ```
 
 The Clover check compares Wilson and Wilson-Clover multiplication and
 inversion with the Julia operators for each available solver combination.
 See the [test matrix](../../test/bridgepp/) for adjoints, multiple sources
-and HMC with Wilson, Wilson-Clover and one-link staggered fermions.
+and HMC with Wilson, Wilson-Clover, one-link staggered and wall fermions.
+Rebuild the combined library for the [wall and overlap entry points](bridge.md#domain-wall-and-möbius-operators).
+The installed archive must include the Bridge++ wall, sign, overlap, IR
+Lanczos and force objects. The packed builds also need the corresponding
+template headers from the same release.
 
 ## Layout, lifetime and solver behavior
 
