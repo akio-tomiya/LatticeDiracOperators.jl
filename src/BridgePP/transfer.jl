@@ -43,7 +43,7 @@ function _bridge_device_transfer!(native, field, upload)
             f.dims == ctx.PEs && (prod(ctx.PEs) == 1 || f.comm == ctx.comm)
     # All ranks must agree before entering a collective host fallback. In a
     # multidimensional grid some ranks may already be in lexical order.
-    view = valid && f.coords[1:4] == ctx.coords ? _bridge_device_view(f.A, native) : nothing
+    view = valid && f.coords[1:4] == ctx.coords ? _bridge_device_view(layout_storage(f), native) : nothing
     ranks = prod(ctx.PEs)
     missing = valid ? Int(isnothing(view)) : ranks + 1
     if ranks > 1

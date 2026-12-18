@@ -451,9 +451,9 @@ function kernel_4Dmatrix_mulxAT!(i, C, ::Oneγμ{:minus,5}, x, ::Val{NC1}, ::Val
 end
 
 
-#U = U + x*y
+# U += x*y. The gauge link and the two spinors may use different layouts.
 function LinearAlgebra.mul!(C::LatticeMatrix{4,T1,AT1,NC1,NC2,nw},
-    x::LatticeMatrix{4,T1,AT1,NC1,4,nw}, y::LatticeMatrix{4,T1,AT1,NC2,4,nw}) where {T1,AT1,NC1,NC2,nw}
+    x::LatticeMatrix{4,T1,AT2,NC1,4,nw}, y::LatticeMatrix{4,T1,AT2,NC2,4,nw}) where {T1,AT1,AT2,NC1,NC2,nw}
 
     _mark_halo_dirty!(C)
     JACC.parallel_for(

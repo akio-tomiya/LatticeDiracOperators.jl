@@ -59,6 +59,7 @@ struct WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG,Tf} <: WilsonField
         singleprecision=false,
         boundarycondition=[1, 1, 1, -1],
         PEs=nothing,
+        layout=nothing,
         comm=nothing)
 
         Dirac_operator = "Wilson"
@@ -94,7 +95,7 @@ struct WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG,Tf} <: WilsonField
         #verbose_print = Verbose_print(verbose_level, myid=myrank)
 
         f = LatticeMatrix(NC, NG, dim, gsize, PEs_in;
-            nw, elementtype, phases, comm0)
+            nw, elementtype, phases, comm0, layout)
         T = elementtype
         AT = typeof(f.A)
 
@@ -119,7 +120,7 @@ barrier(x::WilsonFermion_4D_MPILattice) = communicator_barrier(x.f.comm)
 
 function Initialize_WilsonFermion(
     u::Gaugefields_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW}
-    ; nowing=false, boundarycondition=[1, 1, 1, -1]) where {NC,NX,NY,NZ,NT,T,AT,NDW}
+    ; nowing=false, layout=_fermion_layout(u.U), boundarycondition=[1, 1, 1, -1]) where {NC,NX,NY,NZ,NT,T,AT,NDW}
     @assert nowing == true "nowing should be true."
     x = WilsonFermion_4D_MPILattice(
         NC,
@@ -130,6 +131,7 @@ function Initialize_WilsonFermion(
         NDW=u.NDW,
         singleprecision=u.singleprecision,
         boundarycondition,
+        layout,
         PEs=get_PEs(u.U),
         comm=u.U.comm)
 
@@ -140,7 +142,9 @@ end
 
 
 
-function Base.similar(x::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG}; boundarycondition=x.f.phases) where {NC,NX,NY,NZ,NT,T,AT,NDW,NG}
+function Base.similar(x::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW};
+    boundarycondition=x.f.phases, layout=_fermion_layout(x.f),
+) where {NC,NX,NY,NZ,NT,T,AT,NDW}
 
     return WilsonFermion_4D_MPILattice(
         NC,
@@ -151,6 +155,7 @@ function Base.similar(x::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG}
         NDW,
         singleprecision=x.singleprecision,
         boundarycondition,
+        layout,
         PEs=get_PEs(x.f),
         comm=x.f.comm)
 end
@@ -383,7 +388,7 @@ end
 
 function LinearAlgebra.dot(
     A::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG},
-    B::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG},
+    B::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,<:Any,NDW,NG},
 ) where {NC,NX,NY,NZ,NT,T,AT,NDW,NG}
 
     s = dot(A.f, B.f)
@@ -393,7 +398,7 @@ end
 
 function substitute_fermion!(
     A::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG},
-    B::WilsonFields_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG},
+    B::WilsonFields_4D_MPILattice{NC,NX,NY,NZ,NT,T,<:Any,NDW,NG},
 ) where {NC,NX,NY,NZ,NT,T,AT,NDW,NG}
 
     substitute!(A.f, B.f)
@@ -562,7 +567,7 @@ end
 function LinearAlgebra.mul!(
     y::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG},
     x::WilsonFields_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG},
-    u::Fields_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW}
+    u::Fields_4D_MPILattice{NC,NX,NY,NZ,NT,T,<:Any,NDW}
 ) where {NC,NX,NY,NZ,NT,T,AT,NDW,NG}
 
     #y[k1, ix, iy, iz, it, ialpha] +=

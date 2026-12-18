@@ -1,0 +1,1 @@
+HOPS_1 { global: bench_hops_*; };

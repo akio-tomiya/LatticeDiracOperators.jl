@@ -141,6 +141,7 @@ include("./MobiusDomainwallFermion/MobiusDomainwallFermion.jl")
 include("./GeneralizedDomainwallFermion/GeneralizedDomainwallFermion.jl")
 include("./GeneralizedDomainwallFermion/GeneralizedDomainwall_evenodd.jl")
 include("./GeneralFermion/generalFermion.jl")
+include("fermion_layouts.jl")
 include("./WilsonFermion/wilson_sources.jl")
 
 include("./Z4Noise.jl")
@@ -487,25 +488,25 @@ function LinearAlgebra.mul!(
     _check_operator_field_boundaries(A, x, y)
     temporary_fields = get_temporaryvectors(A.dirac)
     temp, it_temp = get_temp(temporary_fields)
-    #temp = A.dirac._temporary_fermi[5]
-    boundarycondition = get_boundarycondition(A)
-
-
-    mul!(temp, A.dirac, x)
-    set_wing_fermion!(temp, boundarycondition)
-    #println("dgadg")
-
-
-    if any(isnan, temp.f)
-        #println(temp.f.A)
-        error("NaN detected in array temp!")
+    try
+        if A.dirac isa Wilson_Dirac_operator_improved &&
+           A.dirac.D isa WilsonDiracOperator4D && isone(A.dirac.factor) &&
+           x isa WilsonFermion_4D_MPILattice{3} && typeof(x) === typeof(y) === typeof(temp) &&
+           eltype(x.f.A) === ComplexF64 && isdefined(LatticeMatrices, :try_wilson_normal!)
+            _check_operator_field_boundaries(A.dirac, x, temp)
+            _check_operator_field_boundaries(A.dirac, temp, y)
+            LatticeMatrices.try_wilson_normal!(y.f, A.dirac.D, x.f, temp.f) && return nothing
+        end
+        mul!(temp, A.dirac, x)
+        # Both public Wilson stencils return a complete halo, including phases.
+        if !(A.dirac isa Wilson_Dirac_operator_improved)
+            set_wing_fermion!(temp, get_boundarycondition(A))
+        end
+        any(isnan, temp.f) && error("NaN detected in array temp!")
+        mul!(y, A.dirac', temp)
+    finally
+        unused!(temporary_fields, it_temp)
     end
-
-    #println("temp ", dot(temp, temp))
-    mul!(y, A.dirac', temp)
-    #set_wing_fermion!(y)
-    unused!(temporary_fields, it_temp)
-
     return
 end
 

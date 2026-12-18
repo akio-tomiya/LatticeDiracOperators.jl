@@ -16,6 +16,25 @@ function check_wilson_md(ctx, system, clover)
     links = to_bridge_native(U, ctx)
     solver = BridgeSolver(links; kappa, tolerance=1e-12, opts...)
     action = BridgePseudofermionMDAction(pf, links, solver)
+    @test_throws ArgumentError BridgePseudofermionMDAction(pf, links, solver; force_backend=:JACC)
+    if !clover
+        BridgeSolver(links; kappa, solver=:CG, tolerance=1e-12) do cg
+            @test_throws ArgumentError BridgePseudofermionMDAction(pf, links, cg; force_backend=:unknown)
+            reference_force = initialize_TA_Gaugefields(U)
+            actual_force = initialize_TA_Gaugefields(U)
+            for (backend, output) in ((:BridgePP, reference_force), (:JACC, actual_force))
+                provider = BridgePseudofermionMDAction(pf, links, cg; force_backend=backend)
+                refresh_pseudofermion!(provider, U, noise; seed=UInt64(23))
+                work = md_action_workspace(provider, U)
+                Gaugefields.md_force!(output, provider, U, work)
+                @test provider.solves == 1
+                @test provider.max_residual <= 1e-12
+            end
+            for mu in 1:4
+                @test Array(actual_force[mu].a.A) ≈ Array(reference_force[mu].a.A) rtol=1e-11
+            end
+        end
+    end
     refresh_pseudofermion!(action, U, noise; seed=UInt64(23))
 
     phi = copy(bridge_buffer(to_bridge(pf.pseudofermion)))
@@ -68,7 +87,7 @@ function check_wilson_md(ctx, system, clover)
     @test isapprox(h.delta_hamiltonian, hr.delta_hamiltonian; atol=1e-7, rtol=0)
     link_error = max_link_difference(U, reference)
     @test link_error < 1e-8
-    @test action.solves == (clover ? 6 : 10)
+    @test action.solves == (clover ? 5 : 10)
 
     back = md_driver(U, actions; steps=4, trajectory_length=-0.1)
     md_trajectory!(U, p, back; diagnostics=false)

@@ -9,6 +9,7 @@ import LatticeMatrices
     include("public_api.jl")
     include("operator_parameters.jl")
     include("bridge_fermions.jl")
+    include("fermion_layouts.jl")
     include("sparsematrix.jl")
     test_sparsematrix()
     include("wilson_sources.jl")
@@ -24,6 +25,7 @@ import LatticeMatrices
     include("bicg_cleanup.jl")
     include("wilson_action_cleanup.jl")
     include("wilson_force_factor.jl")
+    include("wilson_force_fusion.jl")
     include("wilson_mpilattice_boundaries.jl")
 
     @testset "Solver diagnostics" begin

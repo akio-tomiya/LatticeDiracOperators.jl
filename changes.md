@@ -1,5 +1,44 @@
 # Changes
 
+## v1.2.0
+
+- Require Gaugefields 1.2.0 and LatticeMatrices 1.3.1 or later in their
+  respective v1 series. LatticeMatrices 1.3.1 includes fixes for GPU memory
+  use in the Wilson–clover force and for packed layouts in smearing and
+  automatic differentiation. Native gauge links keep the original spinor type.
+- Inherit the [gauge-link layout](docs/src/highlevelapi.md#fermion-storage-layouts)
+  by default for Wilson, Overlap, staggered and domain-wall fields. Override
+  it with `layout`, including `layout=nothing` for native storage.
+  GeneralFermion also accepts `layout`. Preserve the layout in solver temporaries and
+  support conversion with `reorder!`, dense vectors and Bridge++ spinors.
+- Update the SU(3) generalized domain-wall even-odd adjoint to use the
+  Wilson hopping calculation shared with LatticeMatrices 1.3.1. It applies
+  the fifth-dimensional coefficients after hopping within each slice.
+  Allocate the diagonal inverse matrices on the same device as the spinor,
+  including for packed GPU layouts.
+- Apply one Wilson hopping block with `wilson_hop!` and `evenodd_view`.
+  See the [one-parity timings](benchmark/bridgepp/parity/README.md).
+- Use projected MPI halo exchange where supported for Wilson D†D. Reuse
+  reduction storage and fuse updates in double-precision SU(3) Wilson CG.
+  Packed fields process the contiguous interior in physical order.
+  Specialize the JACC Wilson kernels for time-only MPI partitions to avoid
+  per-site allocations during CG.
+- Fuse the double-precision SU(3) Wilson link force with JACC on CPU and GPU.
+  Unsmeared MD projects local derivatives directly. Public force calls retain
+  complete halos.
+- Project the unsmeared Bridge++ Wilson force locally when MPI rank orders
+  match. With a Julia Wilson action and Bridge++ CG, the three-argument
+  `BridgePseudofermionMDAction` also accepts [`force_backend=:JACC`](docs/src/wilson.md)
+  to compute the force from the solution spinor.
+- Save one initial CG solve per [MD trajectory](docs/src/actions_forces.md#gaugefields-md-driver)
+  for unsmeared two-flavor Wilson and Wilson-Clover with LatticeMatrices
+  fields, including the Bridge++ provider. Pass `reuse_noise=false` to
+  `refresh_pseudofermion!` to recompute the initial action.
+- Add a [paired Wilson benchmark](benchmark/bridgepp/wilson_layouts.md)
+  for LDO and native Bridge++ fields with residual checks. These timings
+  were collected with Gaugefields 1.1.18 and LatticeMatrices 1.3.0 before
+  the dependency update.
+
 ## v1.1.10
 
 - Add Bridge++ Shamir, Möbius and generalized domain-wall solves, physical

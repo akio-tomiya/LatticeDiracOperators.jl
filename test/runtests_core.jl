@@ -17,6 +17,7 @@ using Test
     project_directory = dirname(Base.active_project())
     test_files = [
         "bridge_fermions.jl",
+        "fermion_layouts.jl",
         "operator_parameters.jl",
         "public_api.jl",
         "rhmc_tables.jl",
@@ -38,6 +39,7 @@ using Test
         "latticematrices_backend.jl",
         "wilson_clover_wrapper.jl",
         "wilson_cg_action.jl",
+        "wilson_force_fusion.jl",
         "clover_migration.jl",
         "staggered_mpialattice.jl",
         "hisq_mpialattice.jl",

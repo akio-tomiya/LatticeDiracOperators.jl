@@ -225,12 +225,12 @@ function _lattice_spinor!(b, x, pack)
     host = reorder ? similar(b.f) : b.f
     GC.@preserve b begin
         reorder && !pack && _exchange_spinor!(host, b.f, f, b.coords, false)
-        if f.A isa Array
+        if layout_storage(f) isa Array
             ranges = ntuple(d -> (f.nw + 1):(f.nw + f.PN[d]), 4)
             core = view(f.A, :, :, ranges...)
             pack ? copyto!(host, core) : copyto!(core, host)
         else
-            device = similar(f.A, ComplexF64, length(host))
+            device = similar(layout_storage(f), ComplexF64, length(host))
             pack || copyto!(device, vec(host))
             JACC.parallel_for(prod(f.PN), _spinor_site!, device, f.A, f.indexer, f.nw, b.NC, pack)
             JACC.synchronize()

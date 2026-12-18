@@ -796,96 +796,60 @@ function bicgstab_evenodd_YN(
 
 end
 
-function cg(x, A, b; eps=1e-10, maxsteps=1000, verbose=Verbose_print(2)) #Ax=b
+# A backend may specialize the inner loop while sharing convergence checks,
+# scratch ownership, initial guesses and error handling with generic CG.
+_cg_workspace(A, x) = nothing
+function _cg_initial!(::Nothing, res, p, tmp, q, A, x, b)
+    substitute_fermion!(res, b)
+    mul!(tmp, A, x)
+    add!(res, -1, tmp)
+    substitute_fermion!(p, res)
+end
+_cg_product!(::Nothing, q, A, p, tmp) = mul!(q, A, p)
+_cg_dot(::Nothing, p, q) = dot(p, q)
+function _cg_update!(::Nothing, x, res, p, q, α)
+    add!(x, α, p)
+    add!(res, -α, q)
+    return dot(res, res)
+end
+_cg_direction!(::Nothing, p, res, β) = add!(β, p, 1, res)
+_cg_finish!(::Nothing, x) = nothing
+
+function cg(x, A, b; eps=1e-10, maxsteps=1000, verbose=Verbose_print(2))
     temps = get_temporaryvectors_forCG(A)
-
-
     println_verbose_level3(verbose, "--------------------------------------")
     println_verbose_level3(verbose, "cg method")
-
-    #=
-    res = deepcopy(b)
-    temp1 = similar(x)
-    mul!(temp1,A,x)
-    add!(res,-1,temp1)
-    q = similar(x)
-    p = deepcopy(res)
-    =#
-
-
     it_res = it_temp1 = it_q = it_p = nothing
     try
         res, it_res = get_temp(temps)
-        #res = temps[1]
-        substitute_fermion!(res, b)
         temp1, it_temp1 = get_temp(temps)
-        #temp1 = temps[2]
-        #println("in CG $(sum(abs.(x.f)))")
-        mul!(temp1, A, x)
-
-
-        add!(res, -1, temp1)
         q, it_q = get_temp(temps)
         p, it_p = get_temp(temps)
-        #q = temps[3]
-        #p = temps[4]
-        substitute_fermion!(p, res)
+        work = _cg_workspace(A, x)
+        _cg_initial!(work, res, p, temp1, q, A, x, b)
+        c1 = _cg_dot(work, res, res)
+        rnorm = real(c1)
+        rnorm < eps && return
 
-        #p = deepcopy(res)
-
-        rnorm = real(res ⋅ res)
-
-        #println(rnorm)
-
-        if rnorm < eps
-            return
-        end
-
-        c1 = p ⋅ p
-
-
-        for i = 1:maxsteps
-            mul!(q, A, p)
-            c2 = dot(p, q)
-
-            #c2 = p ⋅ q
-
-            α = c1 / c2
-            #! ...  x   = x   + alpha * p
-            #println("add2")
-            add!(x, α, p)
-            #...  res = res - alpha * q
-            #println("add1")
-            add!(res, -α, q)
-            c3 = res ⋅ res
+        for i in 1:maxsteps
+            _cg_product!(work, q, A, p, temp1)
+            α = c1 / _cg_dot(work, p, q)
+            c3 = _cg_update!(work, x, res, p, q, α)
             rnorm = real(c3)
             println_verbose_level3(verbose, "$i-th eps: $rnorm")
-
-
-
             if rnorm < eps
-                #println("$i eps: $eps rnorm $rnorm")
                 println_verbose_level3(verbose, "Converged at $i-th step. eps: $rnorm")
                 println_verbose_level3(verbose, "--------------------------------------")
+                _cg_finish!(work, x)
                 return
             end
-
-            β = c3 / c1
+            _cg_direction!(work, p, res, c3 / c1)
             c1 = c3
-
-            #println("add3")
-            add!(β, p, 1, res) #p = beta*p + s
-
         end
-
-
-
         error("""
         The CG is not converged! with maxsteps = $(maxsteps)
         residual is $rnorm
         maxsteps should be larger.""")
-
-
     finally
         # Also release partial acquisitions and failed operator applications.
         it_p === nothing || unused!(temps, it_p)

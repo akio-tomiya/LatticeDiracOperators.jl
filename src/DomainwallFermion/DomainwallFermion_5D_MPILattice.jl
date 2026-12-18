@@ -30,6 +30,7 @@ struct DomainwallFermion_5D_MPILattice{
         operator_name="MobiusDomainwall",
         boundarycondition=[1, 1, 1, -1, 1],
         PEs=nothing,
+        layout=nothing,
         comm=nothing, kwargs...) where {Tn<:Integer}
 
 
@@ -68,7 +69,7 @@ struct DomainwallFermion_5D_MPILattice{
 
         @assert prod(PEs_in) == nprocs "num. of MPI process should be prod(PEs). Now nprocs = $nprocs and PEs = $PEs"
         f = LatticeMatrix(NC, NG, dim, gsize, PEs_in;
-            nw, elementtype, phases, comm0)
+            nw, elementtype, phases, comm0, layout)
         #println("fpn", f.PN)
         T = elementtype
         AT = typeof(f.A)
@@ -91,7 +92,8 @@ struct DomainwallFermion_5D_MPILattice{
     function DomainwallFermion_5D_MPILattice(
         u::Gaugefields_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW}, L5
         ; boundarycondition=[1, 1, 1, -1, 1],
-        operator_name="MobiusDomainwall", kwargs...) where {NC,NX,NY,NZ,NT,T,AT,NDW}
+        operator_name="MobiusDomainwall", layout=_domainwall_layout(_fermion_layout(u.U)),
+        kwargs...) where {NC,NX,NY,NZ,NT,T,AT,NDW}
 
 
         x = DomainwallFermion_5D_MPILattice(
@@ -104,6 +106,7 @@ struct DomainwallFermion_5D_MPILattice{
             NDW=u.NDW,
             singleprecision=u.singleprecision,
             operator_name,
+            layout,
             boundarycondition,
             PEs=get_PEs(u.U),
             comm=u.U.comm)
@@ -114,7 +117,7 @@ struct DomainwallFermion_5D_MPILattice{
     function DomainwallFermion_5D_MPILattice(
         u::AbstractGaugefields, L5
         ; boundarycondition=[1, 1, 1, -1, 1],
-        operator_name="MobiusDomainwall", kwargs...)
+        operator_name="MobiusDomainwall", layout=nothing, kwargs...)
 
         NC = u.NC
         NX = u.NX
@@ -130,6 +133,7 @@ struct DomainwallFermion_5D_MPILattice{
             NT,
             L5;
             operator_name,
+            layout,
             boundarycondition)
 
         return x
@@ -211,18 +215,16 @@ end
 
 
 
-function Base.similar(x::Tx) where {NC,NX,NY,NZ,NT,T,AT,NDW,Tf,L5,Tx<:MobiusDomainwallFermion_5D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,Tf,L5}}
+function Base.similar(x::DomainwallFermion_5D_MPILattice;
+    layout=_fermion_layout(x.f),
+)
 
     return DomainwallFermion_5D_MPILattice(
-        NC,
-        NX,
-        NY,
-        NZ,
-        NT,
-        L5;
+        x.NC, x.NX, x.NY, x.NZ, x.NT, x.L5;
         NDW=x.NDW,
         singleprecision=x.singleprecision,
         operator_name=x.Dirac_operator,
+        layout,
         boundarycondition=x.f.phases,
         PEs=get_PEs(x.f),
         comm=x.f.comm)

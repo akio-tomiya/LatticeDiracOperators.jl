@@ -31,11 +31,11 @@ struct GeneralFermion{TF,D,T,AT,NC,NG,nw,DI} <: AbstractFermionfields{NC,D}
     end
 
     function GeneralFermion(NC, NG, gsize, PEs; nw=1, elementtype=ComplexF64, phases=defaultphase(length(gsize)),
-        comm0=nothing, numtemps=1)
+        comm0=nothing, numtemps=1, layout=nothing)
         dim = length(gsize)
         comm0 = prepare_communicator(resolve_communicator(comm0))
         field = LatticeMatrix(NC, NG, dim, gsize, PEs; nw, elementtype, phases,
-            comm0, numtemps)
+            comm0, numtemps, layout)
         return GeneralFermion(field)
     end
 end
@@ -68,8 +68,11 @@ function Base.zero(a::L1) where {L1<:GeneralFermion}
     return b
 end
 
-function Base.similar(a::L1) where {L1<:GeneralFermion}
-    return zero(a)
+function Base.similar(a::GeneralFermion; layout=_fermion_layout(a.field))
+    f = a.field
+    layout === _fermion_layout(f) && return zero(a)
+    return GeneralFermion(f.NC1, f.NC2, f.gsize, f.dims;
+        nw=f.nw, elementtype=eltype(f.A), phases=f.phases, comm0=f.comm, layout)
 end
 
 # Dense-vector interoperability uses global, halo-free column-major ordering:
@@ -120,10 +123,8 @@ function substitute_fermion!(a::GeneralFermion, values::AbstractVector)
     f = a.field
     global_values = reshape(Array(values), f.NC1, f.NC2, f.gsize...)
     ranges = ntuple(d -> (f.coords[d] * f.PN[d] + 1):((f.coords[d] + 1) * f.PN[d]), length(f.PN))
-    interior = ntuple(d -> (f.nw + 1):(f.nw + f.PN[d]), length(f.PN))
-    block = JACC.array(Array(view(global_values, :, :, ranges...)))
-    copyto!(view(f.A, :, :, interior...), block)
-    LatticeMatrices.mark_halo_dirty!(f)
+    # Use the logical-coordinate kernel even when the device array is packed.
+    substitute!(f, Array(view(global_values, :, :, ranges...)))
     set_halo!(f)
     return a
 end

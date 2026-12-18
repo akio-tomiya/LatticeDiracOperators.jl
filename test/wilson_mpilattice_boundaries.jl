@@ -71,6 +71,13 @@ end
                 actual = gather_and_bcast_matrix(y.f)
                 @test actual ≈ oracle rtol=5e-13 atol=5e-13
                 snapshots[family*string(bc)*label] = pack(actual)
+                if family == "Wilson"
+                    @test !LatticeMatrices.halo_is_dirty(y.f)
+                    inplace = similar(x)
+                    substitute_fermion!(inplace, x)
+                    mul!(inplace, op, inplace)
+                    @test Array(inplace.f.A) ≈ Array(y.f.A)
+                end
                 before = copy(y.f.A)
                 @test_throws ArgumentError mul!(y,op,other)
                 @test Array(y.f.A) == Array(before)
