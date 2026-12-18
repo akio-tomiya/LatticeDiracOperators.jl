@@ -162,6 +162,53 @@ function evaluate_FermiAction(
     end
 end
 
+_can_fuse_wilson_force(out, W, X, Y) = false
+
+function _can_fuse_wilson_force(out::Vector{<:Gaugefields_4D_MPILattice{3}},
+                                W::Wilson_Dirac_operator_improved{4}, X::F, Y::F
+                                ) where {F<:WilsonFermion_4D_MPILattice{3}}
+    W.D isa WilsonDiracOperator4D && isone(W.r) &&
+        isdefined(LatticeMatrices, :_wilson_half_matvec_forward3) &&
+        isdefined(LatticeMatrices, :_wilson_half_project3) || return false
+    x = X.f
+    x.nw == 1 && x.NC2 == 4 && eltype(x.A) === ComplexF64 && length(out) == 4 || return false
+    for mu in 1:4
+        for link in (out[mu].U, W.D.U[mu])
+            link.PN == x.PN && link.nw == x.nw && eltype(link.A) === ComplexF64 || return false
+        end
+    end
+    return true
+end
+
+# P± = 1 ± γμ = B± B±†. Each B±† maps four spins to two, so
+# (U P± X) Y† = (U B±† X) (B±† Y)† after the spin contraction.
+@inline function _wilson_force_site!(i, out, link, x, y, indexer, mu::Val{M}, kp, km) where {M}
+    site = LatticeMatrices.delinearize(indexer, i, 1)
+    next = Base.setindex(site, site[M] + 1, M)
+    ux = LatticeMatrices._wilson_half_matvec_forward3(link, x, site, next, Val(-1), mu)
+    uy = LatticeMatrices._wilson_half_matvec_forward3(link, y, site, next, Val(1), mu)
+    xs = ntuple(c -> LatticeMatrices._wilson_half_project3(x, c, site, Val(1), mu), Val(3))
+    ys = ntuple(c -> LatticeMatrices._wilson_half_project3(y, c, site, Val(-1), mu), Val(3))
+    @inbounds for col in 1:3, row in 1:3
+        fwd = ux[2row-1] * conj(ys[col][1]) + ux[2row] * conj(ys[col][2])
+        bwd = xs[row][1] * conj(uy[2col-1]) + xs[row][2] * conj(uy[2col])
+        out[row, col, site...] = km * bwd - kp * fwd
+    end
+    return nothing
+end
+
+function _wilson_force_links!(out, W, X, Y)
+    # Applying W refreshes both spinor halos, including boundary phases.
+    mul!(Y, W, X)
+    for mu in 1:4
+        LatticeMatrices.parallel_for_mutating!(out[mu].U, JACC.launch_spec(sync=false),
+            prod(X.f.PN), _wilson_force_site!,
+            out[mu].U.A, W.D.U[mu].A, X.f.A, Y.f.A, X.f.indexer, Val(mu),
+            W.factor * W.hopp[mu], W.factor * W.hopm[mu])
+    end
+    return nothing
+end
+
 function calc_UdSfdU!(
     UdSfdU::Vector{<:AbstractGaugefields},
     fermi_action::Wilsontype_FermiAction{Dim,Dirac,fermion,gauge},
@@ -169,34 +216,24 @@ function calc_UdSfdU!(
     ϕ::AbstractFermionfields,
 ) where {Dim,Dirac,fermion,gauge}
 
+    return _wilson_action_force!(UdSfdU, fermi_action, U, ϕ; complete_halo=true)
+end
+
+function _wilson_action_force!(UdSfdU, fermi_action, U, ϕ; complete_halo)
     W = fermi_action.diracoperator(U)
     WdagW = DdagD_Wilson_operator(W)
     _with_wilson_temporary_fields(fermi_action._temporary_fermionfields, 2) do fields
         X, Y = fields
-        #X = fermi_action._temporary_fermionfields[end]
-        #Y = fermi_action._temporary_fermionfields[2]
-        #X = (D^dag D)^(-1) ϕ
-        #
-        #println("Xd ",X[1,1,1,1,1,1])
-        #ϕ.f .= 1
-        #println("solve DinvX")
-        #mul!(X, WdagW, ϕ)
-        #println("----------------------")
-        #println("----------------------")
-        #set_wing_fermion!(X)
-        #println("----------------------")
-        #println("----------------------")
-        #return
-
-
         solve_DinvX!(X, WdagW, ϕ)
-        #error("ee")
-        #println("X ",X[1,1,1,1,1,1])
-        clear_U!(UdSfdU)
-
-        calc_UdSfdU_fromX!(UdSfdU, Y, fermi_action, U, X)
-        #println("----aa--")
-        set_wing_U!(UdSfdU)
+        if _can_fuse_wilson_force(UdSfdU, W, X, Y)
+            # The kernel overwrites all nine entries on each physical link.
+            _wilson_force_links!(UdSfdU, W, X, Y)
+            complete_halo && set_wing_U!(UdSfdU)
+        else
+            clear_U!(UdSfdU)
+            calc_UdSfdU_fromX!(UdSfdU, Y, fermi_action, U, X)
+            set_wing_U!(UdSfdU)
+        end
     end
     return nothing
 end

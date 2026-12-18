@@ -222,35 +222,30 @@ function LinearAlgebra.mul!(
     A::Wilson_Dirac_operator_improved{Dim,T,fermion},
     x::T3,
 ) where {T1<:AbstractFermionfields,T,Dim,fermion,T3<:AbstractFermionfields}
-
-
-
-    _check_operator_field_boundaries(A, x, y)
-    clear_fermion!(y)
-    temp1, it_temp1 = get_temp(A._temporary_fermi)
-
-    _mul_Wilson_LM!(temp1.f, A.D, A.U, x.f)
-
-    add_fermion!(y, A.factor, temp1)
-    unused!(A._temporary_fermi, it_temp1)
-    set_wing_fermion!(y)
+    _apply_wilson!(y, A, x, _mul_Wilson_LM!)
 end
 
-function LinearAlgebra.mul!(
-    y::T1,
-    A::Adjoint_Wilson_Dirac_operator_improved{T},
-    x::T3,
-) where {T1<:AbstractFermionfields,T,T3<:AbstractFermionfields}
+function LinearAlgebra.mul!(y::AbstractFermionfields,
+    A::Adjoint_Wilson_Dirac_operator_improved, x::AbstractFermionfields)
+    _apply_wilson!(y, A.parent, x, _mul_Wilson_LM_adjoint!)
+end
 
-
+function _apply_wilson!(y, A, x, stencil::F) where F
     _check_operator_field_boundaries(A, x, y)
-    clear_fermion!(y)
-    temp1, it_temp1 = get_temp(A.parent._temporary_fermi)
-
-    _mul_Wilson_LM_adjoint!(temp1.f, A.parent.D, A.parent.U, x.f)
-
-    add_fermion!(y, A.parent.factor, temp1)
-    unused!(A.parent._temporary_fermi, it_temp1)
+    # The Wilson stencil overwrites every physical site. Keep a temporary for
+    # scaling and for aliased fields, where neighbouring inputs must survive.
+    if A.D isa WilsonDiracOperator4D && isone(A.factor) && y.f.A !== x.f.A
+        stencil(y.f, A.D, A.U, x.f)
+    else
+        tmp, slot = get_temp(A._temporary_fermi)
+        try
+            stencil(tmp.f, A.D, A.U, x.f)
+            clear_fermion!(y)
+            add_fermion!(y, A.factor, tmp)
+        finally
+            unused!(A._temporary_fermi, slot)
+        end
+    end
     set_wing_fermion!(y)
 end
 
@@ -267,9 +262,7 @@ _solver_axpby!(::Wilson_Dirac_operator_improved, a, x, b, y) =
 _solver_finish!(::Wilson_Dirac_operator_improved, x) =
     LatticeMatrices.ensure_halo!(x.f)
 
-# With factor 1 the public mul! (clear y, apply the stencil to a temporary, add it
-# to y, set the halo of y) gives the stencil output itself; the solver writes it
-# into y directly.
+# Solver scratch fields need no output halo until a stencil reads them.
 function _solver_mul!(y, A::Wilson_Dirac_operator_improved, x)
     isone(A.factor) || return mul!(y, A, x)
     _check_operator_field_boundaries(A, x, y)

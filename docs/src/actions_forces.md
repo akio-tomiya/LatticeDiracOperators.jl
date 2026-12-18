@@ -118,6 +118,21 @@ backup, and rollback. Multiple pseudofermion terms can be placed in the same
 `MDActionSet` under distinct names and assigned to force groups independently.
 Use a distinct `subgroup` (or seed) for each pseudofermion action term.
 
+For unsmeared two-flavor Wilson and Wilson-Clover CG, the Julia and Bridge++
+providers use the squared Gaussian norm for the first potential evaluation
+after refresh when links, noise and pseudofermions use LatticeMatrices.
+With `φ = D†η`, the initial action `φ†(D†D)⁻¹φ` equals `η†η`.
+The norm is recorded during refresh, so the noise buffer can be reused.
+A 20-step PQP trajectory then needs 21 force solves and one final solve.
+
+The shortcut expires after one potential evaluation, a force evaluation or
+`reset_trajectory_state!`. Changing the links, pseudofermion or operator
+parameters invalidates the stored value. When writing raw lattice buffers,
+call `LatticeMatrices.mark_halo_dirty!` on each modified lattice. All MPI
+ranks must use the same refresh options. To run the original initial solve,
+pass `reuse_noise=false` to `refresh_pseudofermion!` on that trajectory.
+Both settings generate fresh noise from the requested random stream.
+
 For stout-smeared fermions, configure the smearing on the `FermiAction` and
 construct the provider in the same way:
 

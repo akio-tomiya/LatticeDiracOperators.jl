@@ -14,6 +14,7 @@ using Test
 
     test_files = [
         "bridge_fermions.jl",
+        "fermion_layouts.jl",
         "operator_parameters.jl",
         "rhmc_tables.jl",
         "rhmc_backends.jl",
@@ -24,6 +25,7 @@ using Test
         joinpath("MPIJACC", "pseudofermion_md_action.jl"),
         "wilson_clover_wrapper.jl",
         "wilson_cg_action.jl",
+        "wilson_force_fusion.jl",
         "clover_migration.jl",
         "wilson_mpilattice_boundaries.jl",
         "wilson_lm_callback_ad.jl",

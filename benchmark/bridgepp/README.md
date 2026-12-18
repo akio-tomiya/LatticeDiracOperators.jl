@@ -16,6 +16,15 @@ Follow the [combined wrapper build instructions](../../optional/bridgepp-c/). Ke
 CPU affinity and thread counts fixed across runs. Choose a time extent
 divisible by the rank count. Start a new process for each library.
 
+## Wilson storage layouts
+
+[Results, methodology and reproduction commands](wilson_layouts.md)
+cover the full Wilson D†D product and CG solve with native Bridge++ buffers.
+
+```sh
+mpirun -n 1 julia --project=. wilson_layouts.jl "$lib" 12 native eo split32 eosplit32
+```
+
 ## GPU spinor transfers and RHMC force
 
 Use a separate environment with CUDA.jl, JACC configured for CUDA, MPI.jl,

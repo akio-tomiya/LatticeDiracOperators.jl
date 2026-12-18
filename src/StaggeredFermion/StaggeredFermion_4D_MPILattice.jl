@@ -48,6 +48,7 @@ struct StaggeredFermion_4D_MPILattice{
         elementtype=nothing,
         boundarycondition=(1, 1, 1, -1),
         PEs=nothing,
+        layout=nothing,
         comm=nothing,
     )
         comm0 = prepare_communicator(resolve_communicator(comm))
@@ -78,6 +79,7 @@ struct StaggeredFermion_4D_MPILattice{
             elementtype=complex_type,
             phases,
             comm0,
+            layout,
         )
         T = eltype(f.A)
         AT = typeof(f.A)
@@ -101,6 +103,7 @@ end
 function Initialize_StaggeredFermion(
     u::Gaugefields_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW};
     nowing=(NDW == 0),
+    layout=_fermion_layout(u.U),
     boundarycondition=(1, 1, 1, -1),
 ) where {NC,NX,NY,NZ,NT,T,AT,NDW}
     return StaggeredFermion_4D_MPILattice(
@@ -113,6 +116,7 @@ function Initialize_StaggeredFermion(
         singleprecision=u.singleprecision,
         elementtype=eltype(u.U.A),
         boundarycondition,
+        layout,
         PEs=get_PEs(u.U),
         comm=u.U.comm,
     )
@@ -145,7 +149,7 @@ communicator and uses bulk host transfers for GPU fields.
 convert_to_normalvector(field::StaggeredFermion_4D_MPILattice) =
     convert_to_normalvector(GeneralFermion(field.f))
 
-function Base.similar(x::StaggeredFermion_4D_MPILattice; boundarycondition=x.f.phases)
+function Base.similar(x::StaggeredFermion_4D_MPILattice; boundarycondition=x.f.phases, layout=_fermion_layout(x.f))
     return StaggeredFermion_4D_MPILattice(
         x.NC,
         x.NX,
@@ -156,6 +160,7 @@ function Base.similar(x::StaggeredFermion_4D_MPILattice; boundarycondition=x.f.p
         singleprecision=x.singleprecision,
         elementtype=eltype(x.f.A),
         boundarycondition,
+        layout,
         PEs=get_PEs(x.f),
         comm=x.f.comm,
     )

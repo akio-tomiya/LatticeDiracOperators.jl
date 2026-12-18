@@ -73,12 +73,12 @@ function _wall_copy!(b, x, pack)
     reorder = coords != f.coords
     host = reorder ? similar(b.f) : b.f
     reorder && !pack && Dirac_operators._exchange_spinor!(host, b.f, f, coords, false)
-    if f.A isa Array
+    if layout_storage(f) isa Array
         ranges = ntuple(d -> (f.nw+1):(f.nw+f.PN[d]), 5)
         core = view(f.A, :, :, ranges...)
         pack ? copyto!(host, core) : copyto!(core, host)
     else
-        device = similar(f.A, ComplexF64, length(host))
+        device = similar(layout_storage(f), ComplexF64, length(host))
         pack || copyto!(device, vec(host))
         JACC.parallel_for(prod(f.PN), _wall_site!, device, f.A, f.indexer, f.nw, pack)
         JACC.synchronize()

@@ -35,7 +35,7 @@ function _generalized_eo_cache(x, mass, M, a, b, c)
     # Per-operator backend arrays avoid host arrays in JACC GPU kernels and
     # unbounded global caches.  These matrices do not depend on gauge links.
     matrices = map((lower_inv, upper_inv, Matrix(lower_inv'), Matrix(upper_inv'))) do matrix
-        device = similar(x.f.A, eltype(x.f.A), size(matrix))
+        device = similar(layout_storage(x.f), eltype(x.f.A), size(matrix))
         copyto!(device, matrix)
         device
     end
@@ -250,8 +250,11 @@ function kernel_GeneralizedD5DW_adjoint_hopping3!(
     if _generalized_eo_is_even(indices, coords, PN, nw) != even
         return _generalized_eo_zero_site!(y, indices, Val(3))
     end
-    hopping = LatticeMatrices._domainwall_wilson_hopping_accumulator3(
-        U1, U2, U3, U4, x, indices, Val(1))
+    # As in LM's adjoint Wilson stage, hop within one fifth-dimensional
+    # slice. The following combine kernel applies the slice coefficients.
+    hopping = LatticeMatrices._domainwall_hopping_accumulator3(
+        U1, U2, U3, U4, x, indices, indices, indices,
+        nothing, nothing, nothing, Val(1))
     @inbounds for color in 1:3, spin in 1:4
         y[color, spin, indices...] = -hopping[4 * (color - 1) + spin] / 2
     end

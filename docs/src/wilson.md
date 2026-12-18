@@ -195,7 +195,7 @@ solver tolerances, contour coordinates, and host memory requirements.
     exit. An MPI job may also terminate. Test the iteration limit and
     tolerance in a separate process before starting a long run.
 
-Gaugefields.jl v1.1.18 provides the runtime and gauge storage.
+Gaugefields.jl v1.2.0 provides the runtime and gauge storage.
 LatticeDiracOperators.jl adds fermion fields and solvers. Wilson,
 Wilson-Clover and overlap share the four-dimensional Wilson spinor format.
 Standard spinors use a halo-free host buffer. Conversion works without
@@ -238,7 +238,28 @@ For a direct CG solve, construct D with `solver=:CG` and call
 `bridge_solvers(ctx; fermion=:Clover, system=:DdagD)`.
 Staggered spinors use `fermion=:Staggered` and `mass` in place of `kappa`.
 For unsmeared two-flavor Wilson and Wilson-Clover HMC, Bridge++ computes
-both the pseudofermion source and the fermion force.
+both the pseudofermion source and the fermion force by default. For Wilson
+links with matching MPI rank order, the MD driver projects the Bridge++
+force locally without exchanging a derivative halo.
+
+For a double-precision SU(3) Wilson action with halo width one, the
+three-argument provider can also use the same JACC force as Julia HMC.
+Start from a Julia Wilson `PseudofermionMDAction` named `pf`, its gauge
+configuration `U`, the matching `kappa`, and an open Bridge++ context `ctx`.
+
+```julia
+links = to_bridge_native(U, ctx)
+solver = BridgeSolver(links; kappa, solver=:CG, tolerance=1e-12)
+provider = BridgePseudofermionMDAction(pf, links, solver; force_backend=:JACC)
+# Use provider as the fermion member of MDActionSet during the trajectory.
+close(solver)
+close(links)
+```
+
+This option keeps the pseudofermion source and CG in Bridge++. It returns
+the solution spinor to Julia to compute the force. It requires unsmeared
+Wilson fermions. Use the default `force_backend=:BridgePP` for Clover,
+smearing or other solvers.
 
 The installed guide is at
 `joinpath(pkgdir(LatticeDiracOperators), "optional", "bridgepp-c", "bridge.md")`.

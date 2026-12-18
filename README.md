@@ -1,14 +1,14 @@
 # LatticeDiracOperators
 
-Version 1.1.10 adds [operator parameter updates](docs/src/highlevelapi.md#update-an-operator) and [optional Bridge++ support](optional/bridgepp-c/bridge.md) for Wilson, Wilson-Clover, staggered and domain-wall HMC, staggered RHMC and overlap solves. See [changes.md](changes.md#v1110).
+Version 1.2.0 adds [fermion memory layouts](#memory-layouts) and speeds up Wilson CG and HMC. It requires Gaugefields 1.2.0+ and LatticeMatrices 1.3.1+. See [changes.md](changes.md#v120).
 
 [![CI](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://akio-tomiya.github.io/LatticeDiracOperators.jl/dev/)
 
 LatticeDiracOperators.jl provides lattice Dirac operators, pseudofermion
-actions, solvers, and fermion forces for lattice QCD. Version 1 uses
-[Gaugefields.jl](https://github.com/akio-tomiya/Gaugefields.jl) v1 and
-[LatticeMatrices.jl](https://github.com/cometscome/LatticeMatrices.jl) v1.2
+actions, solvers, and fermion forces for lattice QCD. Version 1.2 uses
+[Gaugefields.jl](https://github.com/akio-tomiya/Gaugefields.jl) v1.2.0 and
+[LatticeMatrices.jl](https://github.com/cometscome/LatticeMatrices.jl) v1.3.1
 as its standard backend.
 
 The package supports Julia 1.11 and 1.12, threaded CPU execution, MPI domain
@@ -41,7 +41,7 @@ given legacy gauge fields.
 
 Most legacy public names remain available through the compatibility layer, but:
 
-- v1.1 requires Julia 1.11 or later, Gaugefields 1.1, and LatticeMatrices 1.2
+- v1.2 requires Julia 1.11 or later, Gaugefields 1.2.0, and LatticeMatrices 1.3.1
   or later;
 - Gaugefields v1 inputs now select the LatticeMatrices-backed MPILattice path;
   code that depends on legacy wing/nowing storage or writes directly to `.A`
@@ -837,3 +837,44 @@ If this package contributes to a publication, please cite both papers:
     year = "2026"
 }
 ```
+
+## Memory layouts
+
+A layout controls how a field's components and lattice sites are ordered in
+memory. Logical coordinates and the Dirac operator stay the same. By default,
+Wilson, Overlap, staggered and domain-wall fermions inherit the gauge-link
+layout. If the links use native storage, so do the fermions.
+
+For example, store even sites together and odd sites together, then copy
+the same Wilson spinor into site-first order. Add `LatticeMatrices` to your
+Julia environment to use the layout constructors.
+
+```julia
+# README_V1_MEMORY_LAYOUTS
+import JACC
+JACC.@init_backend
+using Gaugefields, LatticeDiracOperators, LatticeMatrices
+
+U = gauge_configuration((4, 4, 4, 4); halo=1, start=:hot, seed=31,
+                        layout=EvenOddLayout())
+x = Initialize_pseudofermion_fields(U[1], "Wilson")  # inherits EvenOddLayout()
+@assert lattice_layout(x) === EvenOddLayout()
+gauss_distribution_fermion!(x; seed=23)
+
+y = similar(x)                             # same layout, separate storage
+z = similar(x; layout=SiteFirstLayout())    # sites vary fastest
+reorder!(z, x)                             # copy values from x into z
+```
+
+To override inheritance at construction, pass `layout=SiteFirstLayout()`
+or `layout=nothing` (native storage) to `Initialize_pseudofermion_fields`.
+Build the operator from a field in the layout you plan to solve with.
+The source, solution and solver temporaries must share that layout.
+
+Even-odd storage does not enable even-odd preconditioning. When domain-wall
+fields inherit an even-odd layout, each slice uses the same four-dimensional
+parity as the gauge links. Passing `layout=EvenOddLayout()` explicitly includes
+the fifth coordinate in the parity calculation.
+
+See the [LatticeMatrices layout guide](https://github.com/cometscome/LatticeMatrices.jl/blob/main/LAYOUTS.md)
+for diagrams, blocked and split-complex storage, block sizes and custom layouts.

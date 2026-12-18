@@ -9,6 +9,15 @@ import Gaugefields:
 import Gaugefields.Temporalfields_module: get_temp, unused!
 using LinearAlgebra: mul!
 
+# For a two-flavor Wilson heatbath, phi = D' * eta. At the sampled links
+# phi' * inv(D' * D) * phi = eta' * eta. Never retain the reusable noise.
+struct _InitialWilsonPotential
+    value::Union{Float32,Float64}
+    fields::Tuple
+    epochs::NTuple{5,UInt64}
+    parameters::Tuple
+end
+
 """
     PseudofermionMDAction(action, pseudofermion[, smearing])
 
@@ -30,6 +39,48 @@ struct PseudofermionMDAction{A,P,S}
     action::A
     pseudofermion::P
     smearing::S
+    initial::Base.RefValue{Union{Nothing,_InitialWilsonPotential}}
+end
+
+PseudofermionMDAction{A,P,S}(action, phi, smearing) where {A,P,S} =
+    PseudofermionMDAction{A,P,S}(action, phi, smearing, Ref{Union{Nothing,_InitialWilsonPotential}}(nothing))
+PseudofermionMDAction(action::A, phi::P, smearing::S) where {A,P,S} =
+    PseudofermionMDAction{A,P,S}(action, phi, smearing)
+
+function _initial_parameters(provider::PseudofermionMDAction)
+    provider.action isa Dirac_operators.WilsonFermiAction{4} || return nothing
+    D = provider.action.diracoperator
+    D isa Dirac_operators.Wilson_Dirac_operator_improved && D.method_CG == "cg" || return nothing
+    clover = Dirac_operators._is_lm_clover(D)
+    clover || D.D isa LatticeMatrices.WilsonDiracOperator4D || return nothing
+    return (D.κ, D.factor, clover ? D.D.cSW : nothing, Tuple(D.boundarycondition))
+end
+
+_initial_fields(phi, U) = (U[1].U, U[2].U, U[3].U, U[4].U, phi.f)
+_initial_epochs(fields) = map(f -> LatticeMatrices.halo_epochs(f).core, fields)
+
+function _remember_initial!(provider, U, noise)
+    isnothing(provider.smearing) && provider.pseudofermion isa WilsonFermion_4D_MPILattice &&
+        noise isa WilsonFermion_4D_MPILattice && length(U) == 4 &&
+        first(U) isa Gaugefields.AbstractGaugefields_module.Gaugefields_4D_MPILattice || return
+    parameters = _initial_parameters(provider)
+    isnothing(parameters) && return
+    fields = _initial_fields(provider.pseudofermion, U)
+    value = real(LinearAlgebra.dot(noise, noise))
+    provider.initial[] = _InitialWilsonPotential(value, fields, _initial_epochs(fields), parameters)
+end
+
+function _take_initial!(provider, U)
+    saved = provider.initial[]
+    isnothing(saved) && return nothing
+    provider.initial[] = nothing
+    valid = length(U) == 4 && first(U) isa Gaugefields.AbstractGaugefields_module.Gaugefields_4D_MPILattice &&
+        saved.fields === _initial_fields(provider.pseudofermion, U) &&
+        saved.epochs == _initial_epochs(saved.fields) && saved.parameters == _initial_parameters(provider)
+    # A point update on just one rank invalidates the shortcut everywhere.
+    comm = provider.pseudofermion.f.comm
+    invalid = Gaugefields.Communication.allreduce_sum(Int(!valid), comm)
+    return iszero(invalid) ? saved.value : nothing
 end
 
 @inline function _action_smearing(action)
@@ -105,6 +156,7 @@ Temporary-field layout remains an LDO implementation detail; callers do not
 need to inspect action fields or Gaugefields temporary pools.
 """
 function reset_trajectory_state!(provider::PseudofermionMDAction)
+    provider.initial[] = nothing
     _clear_trajectory_workspaces!(provider.action)
     return provider
 end
@@ -121,7 +173,7 @@ struct SmearedPseudofermionMDWorkspace{R,S,T,C}
 end
 
 """
-    refresh_pseudofermion!(provider, U, noise; kwargs...)
+    refresh_pseudofermion!(provider, U, noise; reuse_noise=true, kwargs...)
 
 Draw the action-specific Gaussian `noise` and use it to refresh the
 pseudofermion field owned by `provider`. Standard LatticeMatrices fields
@@ -129,13 +181,20 @@ accept `seed`, `sweep`, `direction`, `color`, `subgroup`, and `rng_algorithm`
 keywords. Explicit stream identifiers give backend- and MPI-decomposition-
 independent noise. Random-number policy remains outside the deterministic
 Gaugefields MD driver.
+
+For unsmeared two-flavor Wilson and Wilson-Clover CG with LatticeMatrices
+fields, the first potential after refresh uses the Gaussian norm squared.
+Use `reuse_noise=false` to recompute it by inversion. If modifying raw
+storage, mark the corresponding lattice dirty with `mark_halo_dirty!`.
 """
 function refresh_pseudofermion!(
     provider::PseudofermionMDAction{A,P,Nothing},
     U,
     noise;
+    reuse_noise::Bool=true,
     kwargs...,
 ) where {A,P}
+    provider.initial[] = nothing
     clear_fermion!(noise)
     clear_fermion!(provider.pseudofermion)
     gauss_sampling_in_action!(noise, U, provider.action; kwargs...)
@@ -145,6 +204,7 @@ function refresh_pseudofermion!(
         provider.action,
         noise,
     )
+    reuse_noise && _remember_initial!(provider, U, noise)
     return provider
 end
 
@@ -152,6 +212,7 @@ function refresh_pseudofermion!(
     provider::PseudofermionMDAction{A,P,S},
     U,
     noise;
+    reuse_noise::Bool=true,
     kwargs...,
 ) where {A,P,S}
     smeared_links, _, _ = calc_smearedU(U, provider.smearing)
@@ -202,6 +263,8 @@ function md_potential(
     U,
     workspace::PseudofermionMDWorkspace,
 ) where {A,P}
+    initial = _take_initial!(provider, U)
+    isnothing(initial) || return initial
     return real(evaluate_FermiAction(
         provider.action,
         U,
@@ -222,12 +285,21 @@ function md_potential(
     ))
 end
 
+_md_derivative!(out, action, U, phi) = calc_UdSfdU!(out, action, U, phi)
+
+# The unsmeared MD projection reads only local sites. Keep the public
+# derivative and the smearing pullback on the complete-halo path.
+function _md_derivative!(out, action::Dirac_operators.WilsonFermiAction, U, phi)
+    return Dirac_operators._wilson_action_force!(out, action, U, phi; complete_halo=false)
+end
+
 function md_force!(
     force,
     provider::PseudofermionMDAction{A,P,Nothing},
     U,
     workspace::PseudofermionMDWorkspace,
 ) where {A,P}
+    provider.initial[] = nothing
     length(force) == length(U) || throw(ArgumentError(
         "force and U must have the same number of directions",
     ))
@@ -235,19 +307,19 @@ function md_force!(
         "the pseudofermion MD workspace has the wrong number of directions",
     ))
 
-    calc_UdSfdU!(
+    _md_derivative!(
         workspace.derivative,
         provider.action,
         U,
         provider.pseudofermion,
     )
-    for direction in eachindex(U)
+    return _project_md_derivative!(force, workspace.derivative)
+end
+
+function _project_md_derivative!(force, derivative)
+    for direction in eachindex(force, derivative)
         clear_U!(force[direction])
-        Traceless_antihermitian_add!(
-            force[direction],
-            -1,
-            workspace.derivative[direction],
-        )
+        Traceless_antihermitian_add!(force[direction], -1, derivative[direction])
     end
     return nothing
 end

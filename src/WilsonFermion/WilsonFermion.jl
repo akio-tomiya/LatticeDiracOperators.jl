@@ -1058,6 +1058,7 @@ struct DdagD_Wilson_operator{Dim,T,fermion,TF} <: DdagD_operator
 
 end
 
+include("wilson_cg.jl")
 include("./deprecated/kernelfunctions/linearalgebra_mul.jl")
 include("./deprecated/kernelfunctions/Wilson_jacc.jl")
 include("./deprecated/kernelfunctions/linearalgebra_mul_jacc.jl")
