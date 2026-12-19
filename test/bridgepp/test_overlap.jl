@@ -16,10 +16,19 @@ LatticeDiracOperators.LatticeMatrices.select_device_by_mpi_rank!(comm)
         tolerance=1e-9,device_transfer=true)
     try
         @test_throws ArgumentError FermiAction(D,Dict())
+        native_julia = Dirac_operator(U,x,Dict{String,Any}(
+            "Dirac_operator"=>"Overlap","mass"=>0.5,"M"=>-1.0,
+            "lower_bound"=>0.1,"upper_bound"=>3.0,"number_of_poles"=>12,
+            "sign_tolerance"=>1e-12))
         apply_sign!(y,D,x)
+        apply_sign!(w,native_julia,x)
+        # Bridge++ Chiral gamma5 is the negative of JuliaQCD gamma5.
+        @test to_bridge(w).f ≈ -to_bridge(y).f rtol=1e-10
         apply_sign!(z,D,y)
         @test to_bridge(z).f ≈ to_bridge(x).f rtol=1e-9
         mul!(y,D,x)
+        mul!(w,native_julia,x)
+        @test to_bridge(w).f ≈ to_bridge(y).f rtol=1e-10
         mul!(z,D',y)
         mul!(w,D'*D,x)
         @test to_bridge(w).f ≈ to_bridge(z).f rtol=1e-10

@@ -13,6 +13,9 @@ StaggeredFermion_4D_MPILattice
 DomainwallFermion_5D_MPILattice
 Dirac_operator
 DdagD_operator
+OverlapDiracOperator
+overlap_lowmodes
+set_lowmodes!
 set_parameters!
 set_solver_parameters!
 ```
@@ -32,6 +35,7 @@ field so it can respect the field's storage and halo representation.
 
 ```@docs
 FermiAction
+TopologyFixingAction
 evaluate_FermiAction
 gauss_sampling_in_action!
 sample_pseudofermions!

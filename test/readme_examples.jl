@@ -4,6 +4,7 @@ using Test
 
 const README_MARKERS = (
     "# README_V1_WILSON",
+    "# README_V1_OVERLAP",
     "# README_V1_HISQ",
     "# README_V1_DOMAIN_WALL",
     "# README_V1_MEMORY_LAYOUTS",

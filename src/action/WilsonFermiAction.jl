@@ -182,7 +182,7 @@ end
 
 # P± = 1 ± γμ = B± B±†. Each B±† maps four spins to two, so
 # (U P± X) Y† = (U B±† X) (B±† Y)† after the spin contraction.
-@inline function _wilson_force_site!(i, out, link, x, y, indexer, mu::Val{M}, kp, km) where {M}
+@inline function _wilson_force_site!(i, out, link, x, y, indexer, mu::Val{M}, kp, km, ::Val{Acc}) where {M,Acc}
     site = LatticeMatrices.delinearize(indexer, i, 1)
     next = Base.setindex(site, site[M] + 1, M)
     ux = LatticeMatrices._wilson_half_matvec_forward3(link, x, site, next, Val(-1), mu)
@@ -192,7 +192,8 @@ end
     @inbounds for col in 1:3, row in 1:3
         fwd = ux[2row-1] * conj(ys[col][1]) + ux[2row] * conj(ys[col][2])
         bwd = xs[row][1] * conj(uy[2col-1]) + xs[row][2] * conj(uy[2col])
-        out[row, col, site...] = km * bwd - kp * fwd
+        value = km * bwd - kp * fwd
+        out[row, col, site...] = Acc ? out[row, col, site...] + value : value
     end
     return nothing
 end
@@ -200,11 +201,18 @@ end
 function _wilson_force_links!(out, W, X, Y)
     # Applying W refreshes both spinor halos, including boundary phases.
     mul!(Y, W, X)
+    return _wilson_bilinear!(out, W, X, Y, 1, Val(false))
+end
+
+# Link derivative for -2 coeff Re(Y† dW X). Both spinor halos must be current.
+function _wilson_bilinear!(out, W, X, Y, coeff, accumulate)
+    _can_fuse_wilson_force(out, W, X, Y) || throw(DimensionMismatch("invalid Wilson force fields"))
+    scale = coeff * W.factor
     for mu in 1:4
         LatticeMatrices.parallel_for_mutating!(out[mu].U, JACC.launch_spec(sync=false),
             prod(X.f.PN), _wilson_force_site!,
             out[mu].U.A, W.D.U[mu].A, X.f.A, Y.f.A, X.f.indexer, Val(mu),
-            W.factor * W.hopp[mu], W.factor * W.hopm[mu])
+            scale * W.hopp[mu], scale * W.hopm[mu], accumulate)
     end
     return nothing
 end

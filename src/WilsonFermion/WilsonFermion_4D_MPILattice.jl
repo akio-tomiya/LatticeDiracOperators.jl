@@ -874,3 +874,20 @@ function LinearAlgebra.mul!(C::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,N
     A::WilsonFermion_4D_MPILattice{NC,NX,NY,NZ,NT,T,AT,NDW,NG}, B::TB) where {NC,NX,NY,NZ,NT,T,AT,NDW,NG,TB<:AbstractMatrix}
     mul!(C.f, A.f, B)
 end
+
+# JuliaQCD chiral basis, gamma5 = diag(-1, -1, 1, 1).
+function _wilson_gamma5!(i, data, indexer, ::Val{NC}, ::Val{nw}) where {NC,nw}
+    site = delinearize(indexer, i, nw)
+    @inbounds for spin in 1:2, color in 1:NC
+        data[color, spin, site...] = -data[color, spin, site...]
+    end
+    return nothing
+end
+
+function apply_γ5!(x::WilsonFermion_4D_MPILattice)
+    f = x.f
+    LatticeMatrices.parallel_for_mutating!(f, prod(f.PN), _wilson_gamma5!,
+        f.A, f.indexer, Val(f.NC1), Val(f.nw))
+    set_wing_fermion!(x)
+    return x
+end

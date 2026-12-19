@@ -12,7 +12,7 @@ x = Initialize_pseudofermion_fields(U[1], family; L5=2)
 | `family` | Returned standard field | Notes |
 | --- | --- | --- |
 | `"Wilson"` | `WilsonFermion_4D_MPILattice` | also used by Wilson--clover |
-| `"Overlap"` | `WilsonFermion_4D_MPILattice` | four-component spinor |
+| `"Overlap"` | `WilsonFermion_4D_MPILattice` | [Julia overlap and low modes](overlap.md) |
 | `"staggered"` | `StaggeredFermion_4D_MPILattice` | also used by HISQ |
 | `"Domainwall"` | `DomainwallFermion_5D_MPILattice` | Shamir coefficients |
 | `"MobiusDomainwall"` | `DomainwallFermion_5D_MPILattice` | scalar Möbius coefficients |

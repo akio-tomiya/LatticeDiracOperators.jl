@@ -24,6 +24,7 @@ makedocs(;
         ],
         "Fermion formulations" => [
             "Wilson and Wilson--clover" => "wilson.md",
+            "Overlap fermions" => "overlap.md",
             "Staggered and HISQ" => "staggered_hisq.md",
             "Domain-wall fermions" => "domainwall.md",
             "User-defined operators" => "generalfermion.md",

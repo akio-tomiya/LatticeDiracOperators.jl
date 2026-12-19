@@ -1,5 +1,54 @@
 # Changes
 
+## v1.3.0
+
+### Overlap fermions in Julia
+
+- Construct the [overlap Dirac operator](docs/src/overlap.md) with
+  `"Dirac_operator" => "Overlap"`. The Julia implementation uses
+  four-dimensional `ComplexF64` Wilson spinors. It supports `D`, `D'`,
+  `D' * D`, linear solves and `apply_sign!`. No Bridge++ installation is
+  needed. The optional Bridge++ backend remains available.
+- Specify `lower_bound` and `upper_bound` for the absolute eigenvalues of
+  `H = γ₅ W`, where the normalized Wilson kernel uses `κ = 1/(8 + 2M)`.
+  The default Zolotarev approximation uses 16 poles. Use
+  `set_rational_parameters!` to adjust the interval, pole count and
+  inner solver settings. Check the approximation over the actual spectrum
+  separately from the solver residuals.
+- For measurements, [project low modes](docs/src/overlap.md#project-low-modes)
+  with `set_lowmodes!`. Supply eigenpairs from `overlap_lowmodes` or an
+  independent eigensolver. Rebuilding the operator with `D(U)` clears the
+  projection. Recompute the eigenpairs after changing the links.
+
+### Dynamical overlap and topology fixing
+
+- Use `FermiAction(D, Dict("Nf"=>2))` for two degenerate flavors. The
+  analytic link force differentiates the same rational approximation used
+  for the action. Keep its parameters fixed during each trajectory.
+  Molecular dynamics rejects explicit low-mode projection.
+- Add `TopologyFixingAction(D; mu=0.1)` to suppress zero crossings of the
+  Wilson kernel with the determinant ratio `det(H²) / det(H² + δ² I)`,
+  where `δ = 2κ mu`. Start in the desired sector and monitor the index
+  and spectral gap. Finite MD steps can still cross a sector boundary.
+- Both actions support Gaussian heatbath refresh, potential evaluation,
+  link forces and momentum updates on SU(3) fields with halo width one.
+  Give each action a separate pseudofermion field and random stream.
+  See the [combined MD example](docs/src/overlap.md#two-flavor-overlap-md-and-topology-fixing).
+
+### Solver and backend changes
+
+- Multi-shift CG uses the smallest pole as the seed for the overlap
+  approximation, skips converged shifts and checks the true residual of
+  each solution. The five-argument `shiftedcg` still returns the
+  unshifted solution by default.
+- Share the JACC implementation between CPU and GPU. The double-precision
+  SU(3) Wilson path reuses reduction storage, avoids unnecessary halo
+  updates in the inner normal product and reads the residual once for
+  two active shifts. Standard and packed spinor layouts are supported.
+- The Julia and package compatibility bounds are unchanged. The new
+  operator and actions use the existing Gaugefields and LatticeMatrices
+  interfaces.
+
 ## v1.2.0
 
 - Require Gaugefields 1.2.0 and LatticeMatrices 1.3.1 or later in their

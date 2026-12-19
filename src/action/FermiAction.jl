@@ -3,7 +3,8 @@
 
 Construct the standard pseudofermion action associated with Dirac operator
 `D`. Staggered and HISQ actions require `parameters_action["Nf"]`; Wilson and
-domain-wall actions accept an empty dictionary. Use
+domain-wall actions accept an empty dictionary. The rational overlap action
+supports two flavors without low-mode projection. Use
 [`evaluate_FermiAction`](@ref) for the action and [`calc_UdSfdU`](@ref) or
 [`calc_UdSfdU!`](@ref) for its gauge force.
 """

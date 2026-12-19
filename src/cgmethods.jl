@@ -35,7 +35,7 @@ _solver_axpby!(A, a, X, b, Y) = LinearAlgebra.axpby!(a, X, b, Y)
 _solver_mul!(Y, A, X) = mul!(Y, A, X)
 _solver_finish!(A, x) = nothing
 
-# Contour solves update many shifted vectors that are never stencil inputs.
+# Contour solves and shifted CG update vectors that need no stencil in the recurrence.
 # Field backends may defer their halos until an operator application or return.
 _ss_axpby!(a, X, b, Y) = LinearAlgebra.axpby!(a, X, b, Y)
 _ss_axpy!(a, X, Y) = LinearAlgebra.axpy!(a, X, Y)
@@ -874,6 +874,23 @@ function _shiftedcg_mul!(y, A, x, shift)
     return y
 end
 
+# Use the Wilson reduction workspace only for compatible fields with real
+# coefficients. Other operators retain their usual vector operations.
+_shiftedcg_workspace(A, b, shifts, seed, x, r, p, q, xs, ps) = nothing
+
+_shiftedcg_product!(::Nothing, q, A, p) = mul!(q, A, p)
+
+function _shiftedcg_dot!(::Nothing, p, q, shift)
+    iszero(shift) || add!(q, shift, p)
+    return real(dot(p, q))
+end
+
+function _shiftedcg_pair!(::Nothing, x, p, r, a, b, c)
+    _ss_axpby!(a, p, 1, x)
+    _ss_axpby!(c, r, b, p)
+    return nothing
+end
+
 function _shiftedcg_residual!(r, A, x, b, shift)
     _shiftedcg_mul!(r, A, x, shift)
     add!(-1, r, 1, b)
@@ -882,8 +899,7 @@ end
 
 # Correct recurrence drift using the actual residual of one shifted system.
 # This path is only used when the shared recurrence fails its true-residual check.
-function _shiftedcg_refine!(x, A, b, shift, eps, maxsteps)
-    r, p, q = similar(b), similar(b), similar(b)
+function _shiftedcg_refine!(x, A, b, shift, eps, maxsteps, r, p, q)
     rr = _shiftedcg_residual!(r, A, x, b, shift)
     rr <= eps && return rr
     # Complex shifts retain the shared recurrence, but their non-Hermitian
@@ -927,7 +943,9 @@ has zero modes and only shifted solutions are needed, use the four-argument
 form, which seeds with `minimum(shifts)`, or explicitly set `seed_shift`.
 RHMC uses the smallest shift so a positive shift regularizes zero modes of A.
 
-True residuals are checked before return. If roundoff has spoiled the shared
+Shifts equal to the seed reuse its solution. Other real shifts stop updating
+once their estimated squared residual reaches `eps`. True residuals are
+checked before return. If roundoff has spoiled the shared
 recurrence, each affected solution gets at most `maxsteps` CG correction
 iterations, in addition to the shared recurrence's `maxsteps` limit.
 """
@@ -942,6 +960,7 @@ end
 function shiftedcg(
     vec_x, vec_β, x, A, b;
     eps=1e-10, maxsteps=1000, verbose=Verbose_print(2), seed_shift=0,
+    workspace=nothing,
 )
     N = length(vec_β)
     N > 0 && length(vec_x) == N || throw(ArgumentError("one output is required for each shift"))
@@ -952,40 +971,76 @@ function shiftedcg(
     isfinite(eps) && eps > 0 || throw(ArgumentError("eps must be finite and positive"))
     maxsteps isa Integer && maxsteps > 0 || throw(ArgumentError("maxsteps must be a positive integer"))
     println_verbose_level3(verbose, "shifted CG with seed shift $seed_shift")
-    r, p, q = deepcopy(b), deepcopy(b), similar(b)
+    # The overlap operator calls this recurrence at every outer iteration.
+    # Reuse the search directions and the three vectors for residual checks.
+    if isnothing(workspace)
+        r, p, q = similar(b), similar(b), similar(b)
+        vec_p = [s == seed_shift ? p : similar(b) for s in vec_β]
+    else
+        r, p, q, vec_p = workspace
+        length(vec_p) == N || throw(DimensionMismatch("incorrect shifted CG workspace size"))
+    end
+    _shiftedcg_copy!(r, b)
+    _shiftedcg_copy!(p, b)
     rr = real(dot(r, r))
     isfinite(rr) || throw(ArgumentError("shifted CG requires a finite right-hand side"))
-    for output in (x, vec_x...)
-        _shiftedcg_copy!(output, b)
-        add!(0, output, 0, b)
+    _shiftedcg_copy!(x, b)
+    add!(0, x, 0, b)
+    active = [s != seed_shift for s in vec_β]
+    for j in 1:N
+        if active[j]
+            _shiftedcg_copy!(vec_x[j], b)
+            add!(0, vec_x[j], 0, b)
+            _shiftedcg_copy!(vec_p[j], b)
+        elseif rr <= eps && vec_x[j] !== x
+            _shiftedcg_copy!(vec_x[j], x)
+        end
     end
     rr <= eps && return nothing
-    vec_p = [deepcopy(b) for _ in 1:N]
+    work = _shiftedcg_workspace(A, b, vec_β, seed_shift, x, r, p, q, vec_x, vec_p)
     Tρ = eltype(vec_β) <: Real ? Float64 : ComplexF64
     ρm, ρ0, ρp = ones(Tρ, N), ones(Tρ, N), ones(Tρ, N)
     αm, βm = 1.0, 0.0
     for _ in 1:maxsteps
-        _shiftedcg_mul!(q, A, p, seed_shift)
-        pAp = real(dot(p, q))
+        _shiftedcg_product!(work, q, A, p)
+        pAp = _shiftedcg_dot!(work, p, q, seed_shift)
         isfinite(pAp) && pAp > 0 && isfinite(rr) || break
         αk = rr / pAp
-        add!(x, αk, p)
-        add!(r, -αk, q)
-        next_rr = real(dot(r, r))
+        next_rr = real(_cg_update!(work, x, r, p, q, αk))
         βk = next_rr / rr
-        add!(βk, p, 1, r)
+        _cg_direction!(work, p, r, βk)
+        # Only continuing real Wilson systems need to read the same residual.
+        # Pair consecutive active entries even when retired shifts leave gaps.
+        pending = 0
         for j in 1:N
-            # An underflowed shifted residual is verified directly below.
-            if iszero(ρ0[j])
-                ρp[j] = 0
-                continue
-            end
+            active[j] || continue
             ρp[j] = ρ0[j] * ρm[j] * αm /
                 (ρm[j] * αm * (1 + αk * (vec_β[j] - seed_shift)) +
                  αk * βm * (ρm[j] - ρ0[j]))
             ratio = ρp[j] / ρ0[j]
-            add!(vec_x[j], ratio * αk, vec_p[j])
-            add!(ratio^2 * βk, vec_p[j], ρp[j], r)
+            # Complex systems have no CG correction path. Keep updating them
+            # until global convergence unless their coefficient underflows.
+            if iszero(ρp[j]) || (isreal(vec_β[j]) && next_rr * abs2(ρp[j]) <= eps)
+                _ss_axpby!(ratio * αk, vec_p[j], 1, vec_x[j])
+                active[j] = false
+                ρp[j] = 0
+            elseif isnothing(work)
+                _shiftedcg_pair!(work, vec_x[j], vec_p[j], r, ratio * αk, ratio^2 * βk, ρp[j])
+            elseif iszero(pending)
+                pending = j
+            else
+                k = pending
+                prev = ρp[k] / ρ0[k]
+                _shiftedcg_shared!(work, r,
+                    vec_x[k], vec_p[k], prev * αk, prev^2 * βk, ρp[k],
+                    vec_x[j], vec_p[j], ratio * αk, ratio^2 * βk, ρp[j])
+                pending = 0
+            end
+        end
+        if !iszero(pending)
+            k = pending
+            ratio = ρp[k] / ρ0[k]
+            _shiftedcg_pair!(work, vec_x[k], vec_p[k], r, ratio * αk, ratio^2 * βk, ρp[k])
         end
         ρm .= ρ0
         ρ0 .= ρp
@@ -996,8 +1051,18 @@ function shiftedcg(
         end
     end
     # Never report convergence from recurrence estimates alone, including x.
-    for (solution, shift) in zip((x, vec_x...), (seed_shift, vec_β...))
-        residual = _shiftedcg_refine!(solution, A, b, shift, eps, maxsteps)
+    _cg_finish!(work, x)
+    for j in 0:N
+        solution = j == 0 ? x : vec_x[j]
+        shift = j == 0 ? seed_shift : vec_β[j]
+        if j != 0 && shift == seed_shift
+            # The seed has already passed the check, including any correction.
+            solution === x && continue
+            _shiftedcg_copy!(solution, x)
+        elseif j != 0
+            _ss_prepare!(solution)
+        end
+        residual = _shiftedcg_refine!(solution, A, b, shift, eps, maxsteps, r, p, q)
         isfinite(residual) && residual <= eps || error(
             "Shifted CG failed the true-residual check for shift=$shift: " *
             "residual_squared=$residual, target=$eps, maxsteps=$maxsteps. " *

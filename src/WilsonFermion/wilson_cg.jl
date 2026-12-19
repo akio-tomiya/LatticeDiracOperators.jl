@@ -189,3 +189,102 @@ end
     @inbounds p[j] = r[j] = b[j] - q[j]
     return nothing
 end
+
+# Shifted CG uses the same real reductions and physical ordering as Wilson CG.
+# Check all buffers once before using the unchecked component kernels.
+function _shiftedcg_workspace(A, rhs::WilsonFermion_4D_MPILattice{3}, shifts, seed,
+                              x, r, p, q, xs, ps)
+    eltype(shifts) <: Real && seed isa Union{Integer,Float32,Float64} || return nothing
+    work = _cg_workspace(A, rhs)
+    isnothing(work) && return nothing
+    compatible(v) = typeof(v) === typeof(rhs) && v.f.PN == rhs.f.PN &&
+                    lattice_layout(v) === lattice_layout(rhs)
+    all(compatible, (x, r, p, q)) && all(compatible, xs) && all(compatible, ps) ||
+        throw(ArgumentError("shifted Wilson CG requires matching layouts and local geometry"))
+    return work
+end
+
+# Each JACC iteration owns disjoint core slots. The existing Wilson CG
+# indexers skip the halo for both standard and packed layouts.
+@inline _cg_slots(i, dims::Tuple) = _cg_row(i, dims)
+@inline function _cg_slots(i, dims::Val)
+    j = _cg_component(i, dims)
+    return j:j
+end
+
+@inline function _cg_shift_dot_kernel!(i, dims, p, q, shift)
+    total = 0.0
+    @inbounds @simd for j in _cg_slots(i, dims)
+        v = p[j]
+        w = muladd(shift, v, q[j])
+        q[j] = w
+        total += muladd(real(v), real(w), imag(v) * imag(w))
+    end
+    return total
+end
+
+function _shiftedcg_dot!(work::_WilsonCG, p, q, shift)
+    iszero(shift) && return _cg_dot(work, p, q)
+    _mark_halo_dirty!(q.f)
+    return _cg_sum(work, p.f, _cg_shift_dot_kernel!, layout_storage(p), layout_storage(q), shift)
+end
+
+# The shared recurrence only reads the core of q. Its private direction p
+# can use projected faces. Keep the public operator for true residuals.
+function _shiftedcg_product!(work::_WilsonCG, q, A, p)
+    _check_operator_field_boundaries(A, p, q)
+    temps = get_temporaryvectors(A.dirac)
+    tmp, slot = get_temp(temps)
+    try
+        _check_operator_field_boundaries(A, p, tmp)
+        _cg_product!(work, q, A, p, tmp)
+    finally
+        unused!(temps, slot)
+    end
+    return nothing
+end
+
+@inline function _cg_shift_at!(j, x, p, residual, a, b, c)
+    @inbounds begin
+        old = p[j]
+        x[j] = muladd(a, old, x[j])
+        p[j] = muladd(b, old, c * residual)
+    end
+    return nothing
+end
+
+@inline function _cg_shift_pair_kernel!(i, dims, x, p, r, a, b, c)
+    @inbounds @simd for j in _cg_slots(i, dims)
+        _cg_shift_at!(j, x, p, r[j], a, b, c)
+    end
+    return nothing
+end
+
+function _shiftedcg_pair!(::_WilsonCG, x, p, r, a, b, c)
+    _mark_halo_dirty!(x.f)
+    _mark_halo_dirty!(p.f)
+    JACC.parallel_for(JACC.launch_spec(sync=false), _cg_count(p.f), _cg_shift_pair_kernel!,
+                      _cg_dims(p.f), layout_storage(x), layout_storage(p), layout_storage(r),
+                      a, b, c)
+    return nothing
+end
+
+@inline function _cg_shared_kernel!(i, dims, r, x1, p1, a1, b1, c1, x2, p2, a2, b2, c2)
+    @inbounds @simd for j in _cg_slots(i, dims)
+        residual = r[j]
+        _cg_shift_at!(j, x1, p1, residual, a1, b1, c1)
+        _cg_shift_at!(j, x2, p2, residual, a2, b2, c2)
+    end
+    return nothing
+end
+
+function _shiftedcg_shared!(::_WilsonCG, r, x1, p1, a1, b1, c1, x2, p2, a2, b2, c2)
+    for v in (x1, p1, x2, p2)
+        _mark_halo_dirty!(v.f)
+    end
+    JACC.parallel_for(JACC.launch_spec(sync=false), _cg_count(r.f), _cg_shared_kernel!,
+        _cg_dims(r.f), layout_storage(r),
+        layout_storage(x1), layout_storage(p1), a1, b1, c1,
+        layout_storage(x2), layout_storage(p2), a2, b2, c2)
+    return nothing
+end
