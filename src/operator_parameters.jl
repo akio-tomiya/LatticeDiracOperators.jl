@@ -7,7 +7,7 @@ const _Staggered4DOrLegacy = Union{Staggered_Dirac_operator,
 const _LMWalls = Union{
     MobiusDomainwall_Dirac_operator{D,T,F} where {D,T,F<:DomainwallFermion_5D_MPILattice},
     GeneralizedDomainwall_Dirac_operator{D,T,F} where {D,T,F<:DomainwallFermion_5D_MPILattice}}
-const _ConfigurableDirac = Union{_Wilson4DOrLegacy, _Staggered4DOrLegacy, _LMWalls}
+const _ConfigurableDirac = Union{_Wilson4DOrLegacy, _Staggered4DOrLegacy, _LMWalls, OverlapDiracOperator}
 
 # The public wrapper and the kernel carry some of the same coefficients.
 # Direct field assignment could leave a force and an inversion inconsistent.

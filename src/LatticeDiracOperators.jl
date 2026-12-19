@@ -40,6 +40,10 @@ export Enzyme_derivative!
 include("Diracoperators.jl")
 import .Dirac_operators: set_parameters!, set_solver_parameters!
 export set_parameters!, set_solver_parameters!
+import .Dirac_operators: OverlapDiracOperator, overlap_lowmodes, apply_sign!, set_lowmodes!, set_rational_parameters!
+export OverlapDiracOperator, overlap_lowmodes
+import .Dirac_operators: TopologyFixingAction
+export TopologyFixingAction
 include("./SakuraiSugiura/SSmodule.jl")
 
 

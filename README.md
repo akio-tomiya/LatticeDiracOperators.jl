@@ -1,6 +1,6 @@
 # LatticeDiracOperators
 
-Version 1.2.0 adds [fermion memory layouts](#memory-layouts) and speeds up Wilson CG and HMC. It requires Gaugefields 1.2.0+ and LatticeMatrices 1.3.1+. See [changes.md](changes.md#v120).
+Version 1.3.0 adds native Julia support for overlap fermions, two-flavor overlap HMC and topology fixing on CPUs and GPUs. See [changes.md](changes.md#v130).
 
 [![CI](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://akio-tomiya.github.io/LatticeDiracOperators.jl/dev/)
@@ -599,6 +599,70 @@ stout_driver = driver_hmc!(U, gauge_action, action, phi, noise)
 )
 ```
 
+### Overlap fermions
+
+This example applies the Julia overlap operator, solves `D z = y` and
+evaluates the two-flavor pseudofermion action and force. The bounds below
+cover the absolute eigenvalues of the normalized Hermitian Wilson kernel
+`H = γ₅ W` on this cold lattice. Check the spectral interval for your own
+gauge configurations.
+
+```julia
+# README_V1_OVERLAP
+import JACC
+JACC.@init_backend
+
+using Gaugefields
+using LatticeDiracOperators
+using LinearAlgebra
+
+U = gauge_configuration(
+    (4, 4, 4, 4);
+    colors=3,
+    halo=1,
+    start=:cold,
+    process_grid=(1, 1, 1, 1),
+)
+
+x = Initialize_pseudofermion_fields(U[1], "Overlap")
+gauss_distribution_fermion!(x; seed=104)
+
+parameters = Dict{String,Any}(
+    "Dirac_operator" => "Overlap",
+    "M" => -1.0,
+    "mass" => 0.5,
+    "lower_bound" => 0.1,
+    "upper_bound" => 3.0,
+    "number_of_poles" => 16,
+    "sign_tolerance" => 1e-12,
+    "eps_CG" => 1e-16,
+    "MaxCGstep" => 1000,
+    "verbose_level" => 0,
+)
+
+D = Dirac_operator(U, x, parameters)
+y = similar(x)
+mul!(y, D, x)
+z = zero(x)
+solve_DinvX!(z, D, y)
+axpby!(-1, x, 1, z)
+@assert sqrt(real(dot(z, z)) / real(dot(x, x))) < 1e-8
+
+action = FermiAction(D, Dict("Nf" => 2))
+phi = similar(x)
+sample_pseudofermions!(phi, U, action, x)
+action_value = evaluate_FermiAction(action, U, phi)
+force = calc_UdSfdU(action, U, phi)
+
+@assert isapprox(action_value, real(dot(x, x)); rtol=1e-8)
+@assert all(link -> isfinite(real(dot(link.U, link.U))), force)
+```
+
+The heatbath uses `phi = D' * x`, so the action at the starting links
+equals the squared norm of the Gaussian field `x`. See the
+[overlap guide](docs/src/overlap.md) for `apply_sign!`, low-mode projection
+for measurements and topology fixing in molecular dynamics.
+
 ### HISQ
 
 HISQ uses the staggered MPILattice field and requires a halo width of at least
@@ -711,6 +775,7 @@ and `cs`.
 |---|---|---|
 | `"Wilson"` | `WilsonFermion_4D_MPILattice` | analytic |
 | `"WilsonClover"` | `WilsonFermion_4D_MPILattice` | analytic |
+| [`"Overlap"`](docs/src/overlap.md) ([v1.3.0](changes.md#v130)) | `WilsonFermion_4D_MPILattice` | analytic for two flavors without low-mode projection |
 | `"staggered"` | `StaggeredFermion_4D_MPILattice` | analytic |
 | `"HISQ"` | `StaggeredFermion_4D_MPILattice` | analytic |
 | `"Domainwall"` | `DomainwallFermion_5D_MPILattice` | analytic |
