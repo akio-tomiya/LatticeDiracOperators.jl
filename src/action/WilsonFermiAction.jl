@@ -263,7 +263,7 @@ function calc_UdSfdU_fromX!(
     coeff *= hasproperty(W, :factor) ? W.factor : 1
     #set_wing_fermion!(X)
     mul!(Y, W, X)
-    set_wing_fermion!(Y)
+    set_wing_fermion!(Y, get_boundarycondition(W))
 
     _with_wilson_temporary_fields(fermi_action._temporary_fermionfields, 2) do fields
         temp0_f, temp1_f = fields
@@ -447,7 +447,7 @@ function calc_p_UdSfdU_fromX!(
 
                 # Y_{k+μ}^dag U_{k,μ}^dag*(r+γ_μ)
 
-                if W.r == 1
+                if W.r == 1 && Dim == 4
                     mul_x1plusγμ!(temp1_f, temp0_f, μ)
                 else
                     mul!(temp1_f, temp0_f, view(W.rplusγ, :, :, μ))

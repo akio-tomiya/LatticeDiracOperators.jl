@@ -733,139 +733,48 @@ end
 function muladd_U!(UdSfdU, coeff, temp0_g, temp0_f, f::Tf, temp1_f) where {
     Tf<:Adjoint_MobiusDomainwallFermion_5D_MPILattice}
 
-    #s1 = dot(f.f',f.f')
-    #s2 = dot(temp0_f,temp0_f)
-
-    mul_sum!(temp0_g.U, temp0_f.f, f.f, temp1_f.f)
-    #println(tr(temp0_g.U)," $s1 $s2")
-    #display(temp0_g.U.A[:,:,2,2,2,2])
+    _sum_domainwall_outer!(temp0_g.U, temp0_f.f, f.f.data, Val(true))
     add_U!(UdSfdU, coeff, temp0_g)
 end
 
-#C = A*B'
-function mul_sum!(C::LatticeMatrix{4,T1,AT1,NC1,NC2,nw,DIC},
-    A::LatticeMatrix{5,T2,AT2,NC1,NC3,nw,DIA}, B::Adjoint_Lattice{L},
-    temp::LatticeMatrix{5,T2,AT2,NC1,NC3,nw,DIA}) where {T1,T2,T3,AT1,AT2,AT3,
-    NC1,NC2,NC3,nw,DIA,DIB,DIC,
-    L<:LatticeMatrix{5,T3,AT3,NC2,NC3,nw,DIB}}
-
-
-    clear_matrix!(C)
-    #=
-    println("C = A * B'")
-    Ai = A.A[:,:,2,2,2,2,2]
-    Bi = B.data.A[:,:,2,2,2,2,2]
-    display(Bi)
-    ABi = zero(C.A[:,:,2,2,2,2])
-    _,_,N1,N2,N3,N4,Lsize = size(A.A)
-    println(size(A.A))
-    for i=1+nw:Lsize-nw
-        ai = A.A[:,:,2,2,2,2,i]
-        bi = B.data.A[:,:,2,2,2,2,i]
-        println("i = $i")
-        display(ai*bi')
-        ABi += A.A[:,:,2,2,2,2,i]*B.data.A[:,:,2,2,2,2,i]'
-    end
-    display(ABi)
-    =#
-
-    #JACC.parallel_for(
-    #    prod(A.PN), kernel_Dmatrix_mul_455ABdag!, C.A, A.A, B.data.A, Val(NC1), Val(NC2), Val(NC3), Val(nw), A.indexer
-    #)
-    _mark_halo_dirty!(temp)
-    JACC.parallel_for(
-        prod(temp.PN), kernel_Dmatrix_mulsum_455ABdag!, temp.A, A.A, B.data.A, Val(NC1), Val(NC2), Val(NC3), Val(nw), temp.indexer
-    )
-    #=
-    tempi = temp.A[1:NC1,1:NC2,2,2,2,2,2]
-    display(tempi)
-    =#
-
-    _, _, N1, N2, N3, N4, Lsize = size(A.A)
-
-    for i = 1+nw:Lsize-nw
-        C.A[1:NC1, 1:NC2, 1:N1, 1:N2, 1:N3, 1:N4] .+= view(temp.A, 1:NC1, 1:NC2, 1:N1, 1:N2, 1:N3, 1:N4, i)
-    end
-    #=
-    Ci = C.A[1:NC1,1:NC2,2,2,2,2]
-    display(Ci)
-    =#
-    #set_halo!(C)
-end
-
-
-@inline function kernel_Dmatrix_mulsum_455ABdag!(i, temp, A, B, ::Val{NC1}, ::Val{NC2}, ::Val{NC3}, ::Val{nw}, dindexer) where {NC1,NC2,NC3,nw}
-    indices = delinearize(dindexer, i, nw)
-    ix, iy, iz, it, i5 = indices
-    #println(indices)
-
-    @inbounds for jc = 1:NC2
-        for ic = 1:NC1
-            temp[ic, jc, ix, iy, iz, it, i5] = zero(eltype(temp))
-        end
-
-        for ic = 1:NC1
-            for kc = 1:NC3
-                temp[ic, jc, ix, iy, iz, it, i5] += A[ic, kc, indices...] * B[jc, kc, indices...]'
-            end
-        end
-    end
-end
-
-
-
-function muladd_U!(UdSfdU, coeff, temp0_g, temp0_f, f::Tf, temp1_f) where {TTf<:MobiusDomainwallFermion_5D_MPILattice,
-    Tf<:TTf}
-    mul_sum!(temp0_g.U, temp0_f.f, f.f, temp1_f.f)
+function muladd_U!(UdSfdU, coeff, temp0_g, temp0_f, f::MobiusDomainwallFermion_5D_MPILattice, temp1_f)
+    _sum_domainwall_outer!(temp0_g.U, temp0_f.f, f.f, Val(false))
     add_U!(UdSfdU, coeff, temp0_g)
 end
 
-#C = A*B^T
-function mul_sum!(C::LatticeMatrix{4,T1,AT1,NC1,NC2,nw,DIC},
-    A::LatticeMatrix{5,T2,AT2,NC1,NC3,nw,DIA}, B::L,
-    temp::LatticeMatrix{5,T2,AT2,NC1,NC3,nw,DIA}) where {T1,T2,T3,AT1,AT2,AT3,
-    NC1,NC2,NC3,nw,DIA,DIB,DIC,
-    L<:LatticeMatrix{5,T3,AT3,NC2,NC3,nw,DIB}}
-
-
-    clear_matrix!(C)
-    #println("C = A * B'")
-    #display(A.A[:,:,2,2,2,2,2])
-    #display(B.data.A[:,:,2,2,2,2,2])
-
-    #JACC.parallel_for(
-    #    prod(A.PN), kernel_Dmatrix_mul_455ABdag!, C.A, A.A, B.data.A, Val(NC1), Val(NC2), Val(NC3), Val(nw), A.indexer
-    #)
-    _mark_halo_dirty!(temp)
+# Each 4D site owns a full color matrix. A spinor scratch field only
+# has Nspin columns, so it cannot store this product for NC > Nspin.
+function _sum_domainwall_outer!(
+    C::LatticeMatrix{4,T1,AT1,NC1,NC2,nw},
+    A::LatticeMatrix{5,T2,AT2,NC1,NS,nw},
+    B::LatticeMatrix{5,T3,AT3,NC2,NS,nw},
+    conjugate::Val,
+) where {T1,T2,T3,AT1,AT2,AT3,NC1,NC2,NS,nw}
+    _mark_halo_dirty!(C)
     JACC.parallel_for(
-        prod(A.PN), kernel_Dmatrix_mulsum_455AB!, temp.A, A.A, B.A, Val(NC1), Val(NC2), Val(NC3), Val(nw), A.indexer
+        prod(C.PN), _kernel_sum_domainwall_outer!, C.A, A.A, B.A, C.indexer,
+        Val(NC1), Val(NC2), Val(NS), Val(nw), conjugate,
     )
-    _, _, N1, N2, N3, N4, Lsize = size(A.A)
-
-    for i = 1+nw:Lsize-nw
-        C.A[1:NC1, 1:NC2, :, :, :, :] .+= view(temp.A, 1:NC1, 1:NC2, :, :, :, :, i)
-    end
-    #set_halo!(C)
 end
 
-@inline function kernel_Dmatrix_mulsum_455AB!(i, temp, A, B, ::Val{NC1}, ::Val{NC2}, ::Val{NC3}, ::Val{nw}, dindexer) where {NC1,NC2,NC3,nw}
-    indices = delinearize(dindexer, i, nw)
-    ix, iy, iz, it, i5 = indices
-
-    @inbounds for jc = 1:NC2
-        for ic = 1:NC1
-            temp[ic, jc, ix, iy, iz, it, i5] = zero(eltype(temp))
-        end
-
-        for ic = 1:NC1
-            for kc = 1:NC3
-                temp[ic, jc, ix, iy, iz, it, i5] += A[ic, kc, indices...] * B[jc, kc, indices...]
+@inline function _kernel_sum_domainwall_outer!(
+    i, C, A, B, indexer, ::Val{NC1}, ::Val{NC2}, ::Val{NS}, ::Val{nw}, ::Val{dagger},
+) where {NC1,NC2,NS,nw,dagger}
+    site = delinearize(indexer, i, nw)
+    @inbounds for jc in 1:NC2, ic in 1:NC1
+        total = zero(eltype(C))
+        for s in (nw+1):(size(A, 7)-nw)
+            slice = zero(eltype(C))
+            for k in 1:NS
+                b = B[jc, k, site..., s]
+                slice += A[ic, k, site..., s] * (dagger ? conj(b) : b)
             end
+            total += slice
         end
+        C[ic, jc, site...] = total
     end
+    return nothing
 end
-
-
 
 function LinearAlgebra.mul!(
     c::Tc,

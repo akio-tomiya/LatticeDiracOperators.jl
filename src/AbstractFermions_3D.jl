@@ -91,7 +91,7 @@ function add_fermion!(
 end
 
 function set_wing_fermion!(F::AbstractFermionfields_3D{NC}) where {NC}
-    set_wing_fermion!(F, default_boundaryconditions[4])
+    set_wing_fermion!(F, default_boundaryconditions[2])
 end
 
 function set_wing_fermion!(F::AbstractFermionfields_3D{NC}, boundarycondition) where {NC}

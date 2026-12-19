@@ -28,6 +28,7 @@ import LatticeMatrices
     include("bicg_cleanup.jl")
     include("wilson_action_cleanup.jl")
     include("wilson_force_factor.jl")
+    include("force_finite_difference.jl")
     include("wilson_force_fusion.jl")
     include("wilson_mpilattice_boundaries.jl")
 
