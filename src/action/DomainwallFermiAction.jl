@@ -122,7 +122,11 @@ function calc_UdSfdU_fromX!(
     mul!(temps_dw, W, X)
     clear_fermion!(Y)
     add_fermion!(Y, -1, ϕ, 1, temps_dw)
-    set_wing_fermion!(Y)
+    set_wing_fermion!(Y, W.boundarycondition)
+    # The legacy 2D D5DW has positive hopping, while 4D has negative hopping.
+    if Dim == 2
+        coeff = -coeff
+    end
 
     unused!(temps, it_temps_dw)
 
@@ -286,7 +290,11 @@ function calc_p_UdSfdU_fromX!(
     mul!(temps_dw, W, X)
     clear_fermion!(Y)
     add_fermion!(Y, -1, ϕ, 1, temps_dw)
-    set_wing_fermion!(Y)
+    set_wing_fermion!(Y, W.boundarycondition)
+    # The legacy 2D D5DW has positive hopping, while 4D has negative hopping.
+    if Dim == 2
+        coeff = -coeff
+    end
 
     unused!(temps, it_temps_dw)
 

@@ -1,5 +1,18 @@
 # Changes
 
+## v1.3.1
+
+- Fix the sign of the legacy 2D domain-wall force and momentum update.
+  Use the operator's boundary phases for legacy 2D domain-wall and Wilson
+  forces, including periodic time boundaries.
+- Correct the general-color row-vector product in 2D and use the 2D spin
+  projectors in the Wilson momentum update.
+- Compute the 4D LatticeMatrices domain-wall force directly in a color
+  matrix. This prevents out-of-bounds writes when the number of colors
+  exceeds the four spin components.
+- Add finite-difference tests for eight colors and compare the legacy 2D
+  momentum update with the projected force for both time boundary conditions.
+
 ## v1.3.0
 
 ### Overlap fermions in Julia

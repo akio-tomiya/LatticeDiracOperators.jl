@@ -32,6 +32,7 @@ using Test
         "bicg_cleanup.jl",
         "wilson_action_cleanup.jl",
         "wilson_force_factor.jl",
+        "force_finite_difference.jl",
         "readme_examples.jl",
         "solver_diagnostics.jl",
         "wilson_boundary_conditions.jl",

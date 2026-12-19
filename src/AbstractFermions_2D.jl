@@ -508,7 +508,7 @@ function LinearAlgebra.mul!(
                 for k1 = 1:NC
                     y[k1, ix, it, ialpha] = 0
                     @simd for k2 = 1:NC
-                        y[k1, ix, it, ialpha] += x[k1, ix, it, ialpha] * A[k1, k2, ix, it]
+                        y[k1, ix, it, ialpha] += x[k2, ix, it, ialpha] * A[k2, k1, ix, it]
                     end
                 end
             end
@@ -543,7 +543,7 @@ function LinearAlgebra.mul!(
                         y[k1, ix, it, ialpha] = 0
                         @simd for k2 = 1:NC
                             y[k1, ix, it, ialpha] +=
-                                x[k1, ix, it, ialpha] * A[k1, k2, ix, it]
+                                x[k2, ix, it, ialpha] * A[k2, k1, ix, it]
                         end
                     end
                 end
