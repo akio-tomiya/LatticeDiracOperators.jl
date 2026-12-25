@@ -76,6 +76,43 @@ outside the specified interval or an insufficient number of poles.
   projection. The gauge links are borrowed, so in-place changes cannot
   automatically invalidate eigenvectors.
 
+## Optional JACC optimizations
+
+Use the fields and parameters from the example above to enable all three
+optimizations on the selected JACC backend.
+
+```julia
+fast = Dirac_operator(U, b, merge(p, Dict("jacc_blocked" => true)))
+@show fast.jacc_shifted fast.jacc_projected fast.jacc_blocked
+mul!(y, fast, b)
+```
+
+The flags above report the effective settings. The default is the original
+solver. Choose one option at construction time. Each includes the preceding
+options.
+
+| Option | Additional work performed on the field's device |
+| --- | --- |
+| `jacc_shifted` | Keep shifted CG coefficients and masks on the device, share a residual read across four poles and poll status every 12 iterations. |
+| `jacc_projected` | Compute projection amplitudes and the stopping threshold on the device. Use the previous iteration count to schedule status reads, even without low modes. |
+| `jacc_blocked` | Repack links on each solve, use contiguous site storage, fuse the adjoint Wilson product with the shift and inner product, and replay pairs of shifted updates in blocks of 24 iterations. |
+
+All three paths stop updating converged solutions and check the true
+residual of each pole. Blocking stores 24 residual spinors in addition
+to compact links and work vectors. Try `jacc_projected` if memory is tight.
+
+The optimized solver requires JACC ≥ 1.5.1 and single-rank, double-precision
+SU(3) spinors with a one-site halo. Projection and blocking require standard
+spinor storage. Blocking also requires boundary phases of ±1 and standard
+double-precision gauge fields with a matching one-site halo. Unsupported
+field configurations use the original solver.
+
+Run `benchmark/overlap_jacc.jl 16 7` with Julia in the selected JACC
+environment to compare seven applications on a hot 16³ × 32 lattice.
+Append `projected` to use a periodic cold lattice with three exact modes.
+The benchmark reports relative output differences, the largest true
+relative residual over all poles and synchronized timings after warmup.
+
 ## Project low modes
 
 For small lattices `overlap_lowmodes` runs the Sakurai–Sugiura solver,

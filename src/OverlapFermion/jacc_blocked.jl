@@ -1,0 +1,261 @@
+# Single rank, standard storage at the API. The Krylov basis and links have
+# site as their first index inside the solver. Every kernel is JACC portable.
+# The final residual of a block is the input to the next block. Slot 24
+# initially holds the RHS and is overwritten only after consuming slot 23.
+const _JB_LENGTH = 24
+struct _JACCBlock{V, M, C, I, R, S}
+    p::V
+    q::V
+    b::V
+    tmp::V
+    links::M
+    hist::M
+    x::M
+    dirs::M
+    coeff::C
+    last::I  # final active iteration within this block, per pole
+    dot::R
+    norm::R
+    partial::S
+end
+
+function _jb_workspace(x, n)
+    f = x.f
+    all(isone, f.dims) && lattice_layout(f) isa StandardLayout && f.nw == 1 &&
+        all(z -> z == 1 || z == -1, f.phases) ||
+        throw(ArgumentError("blocked overlap requires one rank, standard layout, halo one, ±1 phases"))
+    vol = prod(f.PN)
+    nc = 12vol
+    arr(d...) = JACC.array(ComplexF64, d...)
+    dot = _js_reducer(Float64, vol)
+    return _JACCBlock(arr(nc), arr(nc), arr(nc), arr(nc), arr(vol, 36),
+        arr(nc, _JB_LENGTH), arr(nc, n), arr(nc, n-1), JACC.zeros(Float64, 3, _JB_LENGTH, n),
+        JACC.zeros(Int32, n), dot, _js_reducer(Float64, 12vol), JACC.array(Float64, vol))
+end
+
+# Convert core site i to the offset of that site in a field with one halo.
+@inline function _jb_site(i, ::Val{dims}) where dims
+    nx, ny, nz, nt = dims
+    t0, x = divrem(Int32(i)-Int32(1), nx)
+    t1, y = divrem(t0, ny)
+    t, z = divrem(t1, nz)
+    return x+1+(nx+2)*(y+1+(ny+2)*(z+1+(nz+2)*(t+1)))
+end
+
+@inline function _jb_link!(i, dim, U, L, mu, stride, n, phase)
+    off = 9*_jb_site(i, dim)
+    f = ((i-1)÷stride)%n == n-1 ? phase : 1.0
+    @inbounds for k in 1:9
+        L[i, k+9*(mu-1)] = f*U[off+k]
+    end
+    return nothing
+end
+
+@inline function _jb_input!(i, dim, v, rhs, b, p, h)
+    off = 12*_jb_site(i, dim)
+    @inbounds for k in 1:12
+        j = i+(k-1)*v
+        b[j] = p[j] = h[j, _JB_LENGTH] = rhs[off+k]
+    end
+    return nothing
+end
+
+@inline function _jb_unpack!(i, dim, v, x, k, y)
+    off = 12*_jb_site(i, dim)
+    @inbounds for a in 1:12
+        y[off+a] = x[i+(a-1)*v, k]
+    end
+    return nothing
+end
+
+# Reuse LatticeMatrices' projection, two-spin matrix-vector product and
+# reconstruction. A backwards hop reads the adjoint at the previous site.
+@inline function _jb_half(L, p, link, source, v, pm, mu, adj)
+    addr = LatticeMatrices._SiteAddress(link-1, v)
+    s = LatticeMatrices._WilsonSpinorSite(p, LatticeMatrices._SiteAddress(source-1, v))
+    p1 = LatticeMatrices._wilson_spin_pair(LatticeMatrices._wilson_half_project3(s, 1, (), pm, mu)...)
+    p2 = LatticeMatrices._wilson_spin_pair(LatticeMatrices._wilson_half_project3(s, 2, (), pm, mu)...)
+    p3 = LatticeMatrices._wilson_spin_pair(LatticeMatrices._wilson_half_project3(s, 3, (), pm, mu)...)
+    a = LatticeMatrices._wilson_pair_dot(LatticeMatrices._wilson_link_row3(L, addr, 1, adj)..., p1, p2, p3)
+    b = LatticeMatrices._wilson_pair_dot(LatticeMatrices._wilson_link_row3(L, addr, 2, adj)..., p1, p2, p3)
+    c = LatticeMatrices._wilson_pair_dot(LatticeMatrices._wilson_link_row3(L, addr, 3, adj)..., p1, p2, p3)
+    return (LatticeMatrices._wilson_unpack_pair(a)..., LatticeMatrices._wilson_unpack_pair(b)...,
+            LatticeMatrices._wilson_unpack_pair(c)...)
+end
+
+@inline function _jb_axis(acc, L, p, i, v, stride, n, ::Val{mu}, ::Val{pm}) where {mu, pm}
+    coord = ((Int32(i)-Int32(1))÷Int32(stride))%Int32(n)
+    ip = i+stride-ifelse(coord == n-1, n*stride, 0)
+    im = i-stride+ifelse(coord == 0, n*stride, 0)
+    off = 9v*(mu-1)
+    f = _jb_half(L, p, off+i, ip, v, Val(pm), Val(mu), Val(false))
+    z = LatticeMatrices._wilson_reconstruct_add3(acc, f, Val(pm), Val(mu))
+    b = _jb_half(L, p, off+im, im, v, Val(-pm), Val(mu), Val(true))
+    return LatticeMatrices._wilson_reconstruct_add3(z, b, Val(-pm), Val(mu))
+end
+
+@inline function _jb_hop(i, ::Val{dims}, L, p, pm) where dims
+    nx, ny, nz, nt = dims
+    v = nx*ny*nz*nt
+    z = ntuple(_ -> zero(ComplexF64), Val(12))
+    z = _jb_axis(z, L, p, i, v, 1, nx, Val(1), pm)
+    z = _jb_axis(z, L, p, i, v, nx, ny, Val(2), pm)
+    z = _jb_axis(z, L, p, i, v, nx*ny, nz, Val(3), pm)
+    return _jb_axis(z, L, p, i, v, nx*ny*nz, nt, Val(4), pm)
+end
+
+@inline function _jb_forward!(i, dim, L, p, tmp, κ)
+    h = _jb_hop(i, dim, L, p, Val(-1))
+    v = size(L, 1)
+    src = LatticeMatrices._WilsonSpinorSite(p, LatticeMatrices._SiteAddress(i-1, v))
+    dst = LatticeMatrices._WilsonSpinorSite(tmp, LatticeMatrices._SiteAddress(i-1, v))
+    LatticeMatrices._write_wilson_result3!(dst, src, (), h, -κ, Val(true))
+    return nothing
+end
+
+# Write q only once. Consume each shifted component in the real dot product
+# while it is still in a register. h is ordered by colour, then spin.
+@inline function _jb_adjoint_dot!(i, dim, L, tmp, q, p, κ, shift, partial)
+    h = _jb_hop(i, dim, L, tmp, Val(1))
+    v = size(L, 1)
+    z = 0.0
+    Base.Cartesian.@nexprs 12 k -> begin
+        @inbounds begin
+            j = i+((k-1)÷4+3*((k-1)%4))*v
+            u = p[j]
+            w = muladd(shift, u, muladd(-κ, h[k], tmp[j]))
+            q[j] = w
+            z += real(conj(u)*w)
+        end
+    end
+    @inbounds partial[i] = z
+    return nothing
+end
+
+@inline _jb_partial(i, values) = @inbounds values[i]
+
+@inline function _jb_seed!(i, x, h, p, q, s, pap, firststep, t, prev)
+    @inbounds if iszero(s[4]) && pap[1]>0
+        a = s[1]/pap[1]
+        x[i, 1] = firststep ? a*p[i] : muladd(a, p[i], x[i, 1])
+        r = muladd(-a, q[i], h[i, prev])
+        h[i, t] = r
+        return abs2(r)
+    end
+    return 0.0
+end
+
+@inline function _jb_coeff!(i, s, c, shifts, pap, rr, tol2, n, flag, it, t, hist, last)
+    _js_coeff!(i, s, c, shifts, pap, rr, tol2, n, flag, it)
+    @inbounds for k in 2:n
+        if t == 1
+            last[k] = 0
+        end
+        if !iszero(s[6]) && !iszero(c[6, k])
+            hist[1, t, k] = c[3, k]
+            hist[2, t, k] = c[4, k]
+            hist[3, t, k] = c[5, k]
+            last[k] = t
+        end
+    end
+    return nothing
+end
+
+@inline function _jb_direction!(i, p, h, t, s)
+    @inbounds if iszero(s[4])
+        p[i] = muladd(s[3], p[i], h[i, t])
+    end
+    return nothing
+end
+
+# The shifted solutions do not enter the seed recurrence. Keep x and p
+# local for the whole block, sharing residual loads between adjacent poles.
+@inline function _jb_replay!(i, k, x, d, b, h, c, last, firstblock)
+    @inbounds begin
+        m = last[k]
+        l = k<size(x, 2) ? last[k+1] : Int32(0)
+        m+l == 0 && return nothing
+        z = zero(ComplexF64)
+        a = firstblock || m == 0 ? z : x[i, k]
+        p = m == 0 ? z : firstblock ? b[i] : d[i, k-1]
+        y = firstblock || l == 0 ? z : x[i, k+1]
+        q = l == 0 ? z : firstblock ? b[i] : d[i, k]
+        for t in 1:max(m, l)
+            r = h[i, t]
+            if t <= m
+                a = muladd(c[1, t, k], p, a)
+                p = muladd(c[2, t, k], p, c[3, t, k]*r)
+            end
+            if t <= l
+                y = muladd(c[1, t, k+1], q, y)
+                q = muladd(c[2, t, k+1], q, c[3, t, k+1]*r)
+            end
+        end
+        if m>0
+            x[i, k] = a
+            d[i, k-1] = p
+        end
+        if l>0
+            x[i, k+1] = y
+            d[i, k] = q
+        end
+    end
+    return nothing
+end
+
+function _jb_pack_links!(bl, D, f, dim)
+    stride = 1
+    v = prod(f.PN)
+    for mu in 1:4
+        JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_link!, dim, D.U[mu].A, bl.links,
+                          mu, stride, f.PN[mu], real(f.phases[mu]))
+        stride*=f.PN[mu]
+    end
+end
+
+function _jb_loop!(bl, ws, A, rhs, xs, shifts, tol2, maxsteps, b2, prediction)
+    f = rhs.f
+    D = A.dirac.D
+    dim = Val(Int32.(f.PN))
+    v = prod(f.PN)
+    n = length(xs)
+    s, c = ws.state, ws.coeff
+    pap = _js_buffer(bl.dot)
+    _jb_pack_links!(bl, D, f, dim)
+    JACC.parallel_for(JACC.launch_spec(sync=false), 1, _js_start!, s, c, b2, ws.status)
+    JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_input!, dim, v, layout_storage(rhs), bl.b, bl.p, bl.hist)
+    target = prediction[]
+    for it in 1:maxsteps
+        t = mod1(it, _JB_LENGTH)
+        prev = t == 1 ? _JB_LENGTH : t-1
+        JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_forward!, dim, bl.links, bl.p, bl.tmp, D.κ)
+        JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_adjoint_dot!, dim, bl.links,
+                          bl.tmp, bl.q, bl.p, D.κ, first(shifts), bl.partial)
+        bl.dot(_jb_partial, bl.partial)
+        bl.norm(_jb_seed!, bl.x, bl.hist, bl.p, bl.q, s, pap, it == 1, t, prev)
+        JACC.parallel_for(JACC.launch_spec(sync=false), 1, _jb_coeff!, s, c, ws.shifts, pap, _js_buffer(bl.norm),
+                          tol2, n, ws.status, it, t, bl.coeff, bl.last)
+        JACC.parallel_for(JACC.launch_spec(sync=false), 12v, _jb_direction!, bl.p, bl.hist, t, s)
+        done = false
+        if _js_poll(it, target, maxsteps)
+            status = only(JACC.to_host(ws.status))
+            status == -1 && error("blocked shifted CG breakdown")
+            status == -2 && return :zero
+            if status < -2
+                prediction[] = -Int(status)-2
+                done = true
+            end
+        end
+        if t == _JB_LENGTH || done || it == maxsteps
+            for k in 2:2:n
+                JACC.parallel_for(JACC.launch_spec(sync=false), 12v, _jb_replay!, k, bl.x, bl.dirs, bl.b,
+                                  bl.hist, bl.coeff, bl.last, it <= _JB_LENGTH)
+            end
+        end
+        done && break
+    end
+    for k in eachindex(xs)
+        JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_unpack!, dim, v, bl.x, k, layout_storage(xs[k]))
+    end
+    return nothing
+end

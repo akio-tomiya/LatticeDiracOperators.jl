@@ -1,5 +1,31 @@
 # Changes
 
+## v1.3.2
+
+- Add three cumulative options for the double-precision overlap operator.
+  The default solver and the rational approximation are unchanged.
+  - `"jacc_shifted" => true` keeps the CG scalars and convergence masks
+    on the field's device and shares residual reads across four shifts.
+  - `"jacc_projected" => true` also keeps low-mode amplitudes and the
+    residual threshold on the device. The previous solve determines when
+    to poll for convergence without changing the stopping criterion.
+  - `"jacc_blocked" => true` also packs sites contiguously, fuses the
+    adjoint Wilson product with the shift and inner product, and updates
+    pairs of shifted solutions from up to 24 stored residuals at a time.
+    This option uses additional memory.
+- Check the true residual of every pole and correct individual solutions
+  when needed. Rebuild the workspace when shifts change and repack links
+  on each blocked solve.
+- These options require JACC 1.5.1 or later, single-rank SU(3) fields
+  with a one-site halo and double precision. Projection and blocking use
+  standard spinor storage. Blocking also requires standard links with a
+  one-site halo and boundary phases of ±1. Unsupported layouts and
+  multi-rank runs retain the original solver.
+- Add CPU and GPU regression tests for shifted systems, exact low modes,
+  forces and reversibility, plus MPI fallback tests. See
+  [the overlap guide](docs/src/overlap.md#optional-jacc-optimizations)
+  and [the benchmark](benchmark/overlap_jacc.jl).
+
 ## v1.3.1
 
 - Fix the sign of the legacy 2D domain-wall force and momentum update.

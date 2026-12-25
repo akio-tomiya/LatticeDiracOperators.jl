@@ -20,6 +20,7 @@ using Test
         "rhmc_backends.jl",
         "shiftedcg.jl",
         "overlap.jl",
+        "overlap_jacc.jl",
         "overlap_action.jl",
         "sakurai_sugiura_generalfermion.jl",
         joinpath("MPIJACC", "halo_epoch.jl"),

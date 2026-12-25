@@ -1,6 +1,6 @@
 # LatticeDiracOperators
 
-Version 1.3.1 fixes legacy 2D Wilson and domain-wall forces and 4D domain-wall forces for more than four colors. See [changes.md](changes.md#v131).
+Version 1.3.2 adds optional JACC optimizations for double-precision overlap fermions on CPUs and GPUs. See [changes.md](changes.md#v132).
 
 [![CI](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://akio-tomiya.github.io/LatticeDiracOperators.jl/dev/)

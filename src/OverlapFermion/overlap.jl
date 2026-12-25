@@ -43,18 +43,31 @@ function _zolotarev(n, lower, upper)
     return c
 end
 
+include("jacc_shifts.jl")
+include("jacc_projection.jl")
+include("jacc_blocked.jl")
+
 struct _OverlapWork{F}
+    shifted::Union{Nothing,_JACCShifts}
+    projection::Union{Nothing,_JACCProjection}
+    block::Union{Nothing,_JACCBlock}
     rhs::F
     result::F
     solutions::Vector{F}
     cg::Tuple{F,F,F,Vector{F}}
 end
-function _OverlapWork(x, n)
-    # The first pole is the seed, so it needs no separate search direction.
+function _OverlapWork(D, x)
+    shifts = D.rational.shifts
+    n = length(shifts)
+    ws = D.jacc_shifted ? _jacc_shifts(x, shifts) : nothing
+    pr = D.jacc_projected ? _jacc_projection(x, length(D.modes)) : nothing
+    block = D.jacc_blocked ? _jb_workspace(x, n) : nothing
+    # The seed reuses p. In the blocked solver the other directions live
+    # in the compact matrix and the per-pole residual repair uses only p.
     p = similar(x)
-    directions = [j == 1 ? p : similar(x) for j in 1:n]
-    return _OverlapWork(similar(x), similar(x), [similar(x) for _ in 1:n],
-        (similar(x), p, similar(x), directions))
+    directions = isnothing(block) ? [j == 1 ? p : similar(x) for j in 1:n] : [p]
+    return _OverlapWork(ws, pr, block, similar(x), similar(x),
+        [similar(x) for _ in 1:n], (similar(x), p, similar(x), directions))
 end
 
 """
@@ -65,6 +78,17 @@ Four-dimensional Julia overlap operator. Bounds refer to the absolute
 eigenvalues of γ5 W after projecting low modes. The Wilson hopping parameter
 is 1/(8+2M). Use one operator per simultaneous solve. Rebuild with D(U)
 after changing links, then register fresh low modes if needed.
+
+Set "jacc_shifted"=>true for the single-rank ComplexF64 SU(3) solver
+with resident shift coefficients (tested with JACC 1.5.1, halo=1). It polls
+one status value every 12 iterations and checks all true residuals. The
+default is the original solver. On the standard layout, "jacc_projected"=>true
+also enables device-resident projection and adaptive polling and implies
+"jacc_shifted"=>true. The optional "jacc_blocked"=>true implies both flags
+and uses contiguous site indices, delayed shifted updates and a fused
+adjoint/shift/dot product. It requires ±1 phases and additional scratch.
+All paths evaluate the same rational function. Unsupported configurations
+use the original solver. The jacc_* fields show the effective choices.
 """
 mutable struct OverlapDiracOperator{W,F} <: Dirac_operator{4}
     kernel::W
@@ -73,6 +97,9 @@ mutable struct OverlapDiracOperator{W,F} <: Dirac_operator{4}
     rational::_OverlapRational
     sign_tolerance::Float64
     sign_maxiter::Int
+    jacc_shifted::Bool
+    jacc_projected::Bool
+    jacc_blocked::Bool
     work::Union{Nothing,_OverlapWork{F}}
     modes::Vector{F}
     values::Vector{Float64}
@@ -85,6 +112,31 @@ mutable struct OverlapDiracOperator{W,F} <: Dirac_operator{4}
     MaxCGstep::Int
     method_CG::String
     verbose_print::Verbose_print
+end
+
+# The compact stencil reads the raw, halo-padded storage of the links.
+# Check that layout separately since spinors can override the gauge layout.
+function _overlap_jacc_options(U, x, p)
+    keys = ("jacc_shifted", "jacc_projected", "jacc_blocked")
+    flags = map(key -> get(p, key, false), keys)
+    all(flag -> flag isa Bool, flags) || throw(ArgumentError("overlap JACC options must be Bool"))
+    shifted, projected, blocked = flags
+    original = (false, false, false)
+    any(flags) || return original
+    f = x.f
+    pkgversion(JACC) >= v"1.5.1" && isdefined(JACC, :reducer) &&
+        all(isone, f.dims) && f.NC1 == 3 && f.NC2 == 4 && f.nw == 1 &&
+        length(layout_storage(f)) <= typemax(Int32) &&
+        eltype(layout_storage(f)) === ComplexF64 || return original
+    if projected || blocked
+        lattice_layout(f) isa StandardLayout || return original
+    end
+    if blocked
+        all(z -> z == 1 || z == -1, f.phases) || return original
+        all(u -> lattice_layout(u.U) isa StandardLayout && u.U.nw == 1 &&
+            u.U.PN == f.PN && eltype(u.U.A) === ComplexF64, U) || return original
+    end
+    return (true, projected || blocked, blocked)
 end
 
 function _overlap_operator(U, x, p)
@@ -110,7 +162,8 @@ function _overlap_operator(U, x, p)
         "verbose_level"=>get(p, "verbose_level", 2),
         "numtempvec_CG"=>get(p, "numtempvec_CG", 7))
     W = Dirac_operator(U, x, wp)
-    D = OverlapDiracOperator(W, M, mass, c, tol, Int(steps), nothing,
+    options = _overlap_jacc_options(U, x, p)
+    D = OverlapDiracOperator(W, M, mass, c, tol, Int(steps), options..., nothing,
         typeof(x)[], Float64[], W._temporary_fermi, W._temporary_fermion_forCG,
         W.boundarycondition, W.eps_CG, W.MaxCGstep, method, W.verbose_print)
     return set_solver_parameters!(D; eps_CG=get(p, "eps_CG", nothing),
@@ -120,7 +173,7 @@ end
 
 function (D::OverlapDiracOperator{W,F})(U) where {W,F}
     return OverlapDiracOperator(D.kernel(U), D.M, D.mass, D.rational,
-        D.sign_tolerance, D.sign_maxiter, nothing, F[], Float64[],
+        D.sign_tolerance, D.sign_maxiter, D.jacc_shifted, D.jacc_projected, D.jacc_blocked, nothing, F[], Float64[],
         D._temporary_fermi, D._temporary_fermion_forCG, D.boundarycondition,
         D.eps_CG, D.MaxCGstep, D.method_CG, D.verbose_print)
 end
@@ -139,7 +192,10 @@ function set_rational_parameters!(D::OverlapDiracOperator;
         throw(ArgumentError("invalid shifted CG tolerance or iteration limit"))
     steps = Int(sign_maxiter)
     c = _zolotarev(number_of_poles, lower_bound, upper_bound)
-    length(c.shifts) == length(D.rational.shifts) || setfield!(D, :work, nothing)
+    if length(c.shifts) != length(D.rational.shifts) ||
+       (D.jacc_shifted && c.shifts != D.rational.shifts)
+        setfield!(D, :work, nothing)
+    end
     setfield!(D, :rational, c)
     setfield!(D, :sign_tolerance, tol)
     setfield!(D, :sign_maxiter, steps)
@@ -205,10 +261,9 @@ function set_lowmodes!(D::OverlapDiracOperator{W,F}, values, vectors; tolerance=
 end
 
 function _overlap_work!(D, x)
-    c = D.rational
     w = D.work
-    if isnothing(w)
-        w = _OverlapWork(x, length(c.shifts))
+    if isnothing(w) || (D.jacc_projected && length(w.projection.amplitudes) < length(D.modes))
+        w = _OverlapWork(D, x)
         setfield!(D, :work, w)
     end
     return w
@@ -216,11 +271,20 @@ end
 
 function _overlap_poles!(solutions, D, rhs, b2, cg)
     c = D.rational
-    if iszero(b2)
+    if b2 isa Number && iszero(b2)
         for solution in solutions
             clear_fermion!(solution; sethalo=true)
         end
         return
+    end
+    if D.jacc_shifted
+        w = D.work
+        # The force supplies a scalar norm. Projected products pass the
+        # resident norm buffer, with the threshold already computed on device.
+        tol2 = b2 isa Number ? D.sign_tolerance^2*b2 : w.projection.threshold
+        prediction = D.jacc_projected ? w.projection.predicted : nothing
+        return _jacc_poles!(w.shifted, DdagD_Wilson_operator(D.kernel), rhs,
+            solutions, cg, c.shifts, b2, tol2, D.sign_maxiter, prediction, w.block)
     end
     shiftedcg(solutions, c.shifts, first(solutions), DdagD_Wilson_operator(D.kernel), rhs;
         seed_shift=first(c.shifts), eps=D.sign_tolerance^2*b2,
@@ -246,14 +310,23 @@ function _overlap_product!(y, D, x; adj=false, sign_only=false)
     _check_operator_field_boundaries(D, x, y)
     w = _overlap_work!(D, x)
     rhs, v = w.rhs, w.result
-    substitute_fermion!(rhs, x)
-    adj && apply_γ5!(rhs)
-    amplitudes = [dot(u, rhs) for u in D.modes]
-    for (u, a) in zip(D.modes, amplitudes)
-        axpby!(-a, u, 1, rhs)
+    if D.jacc_shifted
+        # Do not copy an immutable RHS or stage an unaliased output.
+        !adj && isempty(D.modes) && (rhs = x)
+        (sign_only || y !== x) && (v = y)
     end
-    b2 = real(dot(rhs,rhs))
-    if iszero(b2)
+    rhs === x || substitute_fermion!(rhs, x)
+    adj && apply_γ5!(rhs)
+    if D.jacc_projected
+        b2 = _jp_input!(w.projection, w.shifted, D, rhs)
+    else
+        amplitudes = [dot(u, rhs) for u in D.modes]
+        for (u, a) in zip(D.modes, amplitudes)
+            axpby!(-a, u, 1, rhs)
+        end
+        b2 = real(dot(rhs,rhs))
+    end
+    if !D.jacc_projected && iszero(b2)
         clear_fermion!(v; sethalo=true)
     else
         total = _overlap_rational!(w, D, rhs, b2)
@@ -263,15 +336,19 @@ function _overlap_product!(y, D, x; adj=false, sign_only=false)
     # applied to rhs above. For sign_only the left γ5 turns V into sign(H).
     if sign_only || adj || !isempty(D.modes)
         apply_γ5!(v)
-        for (u, λ, a) in zip(D.modes, D.values, amplitudes)
-            axpby!(sign(λ)*a - dot(u,v), u, 1, v)
+        if D.jacc_projected
+            _jp_output!(w.projection, D, v)
+        else
+            for (u, λ, a) in zip(D.modes, D.values, amplitudes)
+                axpby!(sign(λ)*a - dot(u,v), u, 1, v)
+            end
         end
         !sign_only && !adj && apply_γ5!(v)
     end
     if !sign_only
         axpby!(-D.M + D.mass/2, x, -D.M - D.mass/2, v)
     end
-    substitute_fermion!(y, v)
+    v === y ? set_wing_fermion!(y) : substitute_fermion!(y, v)
     return y
 end
 
