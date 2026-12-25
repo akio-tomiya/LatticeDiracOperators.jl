@@ -111,7 +111,7 @@
   Allocate the diagonal inverse matrices on the same device as the spinor,
   including for packed GPU layouts.
 - Apply one Wilson hopping block with `wilson_hop!` and `evenodd_view`.
-  See the [one-parity timings](benchmark/bridgepp/parity/README.md).
+  See the [one-parity timings](docs/src/wilson_parity.md).
 - Use projected MPI halo exchange where supported for Wilson D†D. Reuse
   reduction storage and fuse updates in double-precision SU(3) Wilson CG.
   Packed fields process the contiguous interior in physical order.
@@ -128,7 +128,7 @@
   for unsmeared two-flavor Wilson and Wilson-Clover with LatticeMatrices
   fields, including the Bridge++ provider. Pass `reuse_noise=false` to
   `refresh_pseudofermion!` to recompute the initial action.
-- Add a [paired Wilson benchmark](benchmark/bridgepp/wilson_layouts.md)
+- Add a [paired Wilson benchmark](docs/src/wilson_layouts.md)
   for LDO and native Bridge++ fields with residual checks. These timings
   were collected with Gaugefields 1.1.18 and LatticeMatrices 1.3.0 before
   the dependency update.

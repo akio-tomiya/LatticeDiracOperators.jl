@@ -18,8 +18,9 @@ divisible by the rank count. Start a new process for each library.
 
 ## Wilson storage layouts
 
-[Results, methodology and reproduction commands](wilson_layouts.md)
-cover the full Wilson D†D product and CG solve with native Bridge++ buffers.
+See the [Wilson layout and CG measurements](../../docs/src/wilson_layouts.md)
+and the [single-parity comparison](../../docs/src/wilson_parity.md) for
+results, methodology and reproduction commands.
 
 ```sh
 mpirun -n 1 julia --project=. wilson_layouts.jl "$lib" 12 native eo split32 eosplit32

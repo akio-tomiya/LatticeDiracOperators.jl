@@ -33,6 +33,10 @@ makedocs(;
             "Actions, forces, and solvers" => "actions_forces.md",
             "MPI, GPU, and multi-GPU" => "mpi_gpu.md",
         ],
+        "Benchmarks" => [
+            "Wilson spinor layouts and CG" => "wilson_layouts.md",
+            "Wilson hopping on one parity" => "wilson_parity.md",
+        ],
         "Reference" => [
             "High-level API parameters" => "highlevelapi.md",
             "Public v1 API index" => "publicapi.md",
