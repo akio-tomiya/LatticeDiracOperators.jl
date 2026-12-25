@@ -83,8 +83,8 @@ end
 @testset "Fixed topology and overlap MD on $(JACC.backend)" begin
     check_actions()
     if pkgversion(JACC) >= v"1.5.1"
-        check_actions(; option=:blocked_multi_shift_cg)
-        check_actions(; option=:mixed_precision_cg)
+        check_actions(; option=:optimized)
+        check_actions(; option=:mixed_precision)
     end
 end
 end

@@ -83,10 +83,10 @@ is 1/(8+2M). Use one operator per simultaneous solve. Rebuild with D(U)
 after changing links, then register fresh low modes if needed.
 
 Select the algorithm with "overlap_solver". The default is "standard".
-Use "blocked_multi_shift_cg" for products, "fused_outer_cg" for normal
-equations, or "mixed_precision_cg" for iterative refinement. The latter
-two also apply to the two-flavor action. The effective choice is available
-as D.overlap_solver. Unsupported explicit choices raise ArgumentError.
+Use "optimized" for faster products or "mixed_precision" to also use
+iterative refinement for D' * D and the two-flavor action. Both use the
+same optimized products. D.overlap_solver reports the selected mode.
+Unsupported selections raise ArgumentError.
 """
 mutable struct OverlapDiracOperator{W,F} <: Dirac_operator{4}
     kernel::W
@@ -110,33 +110,32 @@ mutable struct OverlapDiracOperator{W,F} <: Dirac_operator{4}
     verbose_print::Verbose_print
 end
 
-# Each algorithm uses the preceding product optimizations. A single
-# selection avoids conflicting combinations of independent switches.
-const _overlap_solvers = (:standard, :fused_multi_shift_cg, :device_projection,
-                          :blocked_multi_shift_cg, :fused_outer_cg, :mixed_precision_cg)
+const _overlap_solvers = (:standard, :optimized, :mixed_precision)
+
+function _overlap_solver(p)
+    # Reject the experimental switches explicitly so they cannot silently
+    # select the default when a user upgrades from a development build.
+    for key in ("jacc_shifted", "jacc_projected", "jacc_blocked", "jacc_outer", "jacc_mixed")
+        haskey(p, key) && throw(ArgumentError("replace $key with overlap_solver"))
+    end
+    name = get(p, "overlap_solver", :standard)
+    name isa Union{Symbol,AbstractString} || throw(ArgumentError("expected an overlap_solver name"))
+    solver = Symbol(name)
+    solver in _overlap_solvers || throw(ArgumentError(
+        "unknown overlap_solver $name, choose one of $(join(_overlap_solvers, ", "))"))
+    return solver
+end
+
+# Intermediate kernels remain available for isolated regression tests.
 _uses_fused_shifts(D) = D.overlap_solver !== :standard
 _uses_device_projection(D) = !(D.overlap_solver in (:standard, :fused_multi_shift_cg))
-_uses_blocked_shifts(D) = D.overlap_solver in (:blocked_multi_shift_cg, :fused_outer_cg, :mixed_precision_cg)
-_uses_outer_cg(D) = D.overlap_solver in (:fused_outer_cg, :mixed_precision_cg)
-_uses_mixed_precision(D) = D.overlap_solver === :mixed_precision_cg
+_uses_blocked_shifts(D) = D.overlap_solver in (:optimized, :mixed_precision, :fused_outer_cg)
+_uses_outer_cg(D) = D.overlap_solver in (:mixed_precision, :fused_outer_cg)
+_uses_mixed_precision(D) = D.overlap_solver === :mixed_precision
 
-function _overlap_solver(U, x, p)
-    # Accept settings from earlier development builds, but never silently
-    # override a named solver or downgrade an unsupported request.
-    old = ("jacc_shifted", "jacc_projected", "jacc_blocked", "jacc_outer", "jacc_mixed")
-    if any(k -> haskey(p,k), old)
-        haskey(p,"overlap_solver") && throw(ArgumentError("specify overlap_solver only once"))
-        flags = map(k -> get(p,k,false), old)
-        all(v -> v isa Bool, flags) || throw(ArgumentError("overlap switches must be Bool"))
-        level = something(findlast(identity,flags), 0) + 1
-        solver = _overlap_solvers[level]
-    else
-        name = get(p,"overlap_solver",:standard)
-        name isa Union{Symbol,AbstractString} || throw(ArgumentError("expected an overlap_solver name"))
-        solver = Symbol(name)
-        solver in _overlap_solvers || throw(ArgumentError(
-            "unknown overlap_solver $name, choose one of $(join(_overlap_solvers, ", "))"))
-    end
+function _check_overlap_solver(U, x, solver)
+    solver in (_overlap_solvers..., :fused_multi_shift_cg, :device_projection, :fused_outer_cg) ||
+        throw(ArgumentError("invalid internal overlap solver $solver"))
     solver === :standard && return solver
     f = x.f
     pkgversion(JACC) >= v"1.5.1" && isdefined(JACC, :reducer) ||
@@ -149,7 +148,7 @@ function _overlap_solver(U, x, p)
         lattice_layout(f) isa StandardLayout ||
             throw(ArgumentError("$solver requires standard spinor storage"))
     end
-    if solver in (:blocked_multi_shift_cg, :fused_outer_cg, :mixed_precision_cg)
+    if solver in (:optimized, :mixed_precision, :fused_outer_cg)
         all(z -> z == 1 || z == -1, f.phases) ||
             throw(ArgumentError("$solver requires periodic or antiperiodic boundaries"))
         all(u -> lattice_layout(u.U) isa StandardLayout && u.U.nw == 1 &&
@@ -160,7 +159,7 @@ function _overlap_solver(U, x, p)
     return solver
 end
 
-function _overlap_operator(U, x, p)
+function _overlap_operator(U, x, p, solver::Symbol = _overlap_solver(p))
     x isa WilsonFermion_4D_MPILattice && eltype(U) <: Gaugefields_4D_MPILattice ||
         throw(ArgumentError("Overlap requires 4D LatticeMatrices Wilson fields"))
     eltype(x.f.A) === ComplexF64 || throw(ArgumentError("Overlap requires ComplexF64 spinors"))
@@ -183,7 +182,7 @@ function _overlap_operator(U, x, p)
         "verbose_level"=>get(p, "verbose_level", 2),
         "numtempvec_CG"=>get(p, "numtempvec_CG", 7))
     W = Dirac_operator(U, x, wp)
-    solver = _overlap_solver(U, x, p)
+    _check_overlap_solver(U, x, solver)
     D = OverlapDiracOperator(W, M, mass, c, tol, Int(steps), solver, nothing,
         typeof(x)[], Float64[], W._temporary_fermi, W._temporary_fermion_forCG,
         W.boundarycondition, W.eps_CG, W.MaxCGstep, method, W.verbose_print)

@@ -2,39 +2,30 @@
 
 ## v1.3.2
 
-- Select the overlap algorithm with `"overlap_solver" => "blocked_multi_shift_cg"`
-  or another name below. The default is `standard`. Each optimized algorithm
-  includes the preceding optimizations and uses the same rational approximation.
-  - `fused_multi_shift_cg` keeps the CG scalars and convergence masks
-    on the field's device and shares residual reads across four shifts.
-  - `device_projection` also keeps low-mode amplitudes and the
-    residual threshold on the device. The previous solve determines when
-    to poll for convergence without changing the stopping criterion.
-  - `blocked_multi_shift_cg` also packs sites contiguously, fuses the
-    adjoint Wilson product with the shift and inner product, and updates
-    pairs of shifted solutions from up to 24 stored residuals at a time.
-    This option uses additional memory.
-  - `fused_outer_cg` keeps outer CG coefficients on the device and
-    combines vector updates with the residual norm reduction. During CG,
-    it sums the packed pole solutions directly without per-pole repairs.
-  - `mixed_precision_cg` uses single-precision Wilson products and shifted
-    vectors in correction solves. It recomputes the true residual with the
-    original operator and switches to full precision if progress stalls.
-- Both outer CG options apply to `solve_DinvX!(x, D' * D, b)` and the
-  two-flavor overlap action. Direct BiCG and BiCGStab solves are unchanged.
-  The final check uses the existing squared absolute threshold `eps_CG`.
-- Check the true residual of every pole in public products and in the
-  final verification of each outer solve. Correct individual solutions
-  when needed, refresh workspaces when shifts change and repack the
-  correction links for each outer solve.
-- These options require JACC 1.5.1 or later and SU(3) fields
-  with a one-site halo and double precision. Projection and blocking use
-  standard spinor storage. Blocking also requires standard links with a
-  one-site halo and boundary phases of ±1. An unsupported selection
-  raises `ArgumentError`.
-- Run all five optimized algorithms on MPI process grids. Exchange spinors
-  across each split direction, apply boundary phases at global boundaries
-  and sum inner products over the field communicator.
+- Add two optional overlap solvers. Omitting `overlap_solver` or setting it
+  to `"standard"` keeps the existing solver. All three choices use the same
+  rational approximation.
+  - Set `"overlap_solver" => "optimized"` to accelerate overlap products.
+    This keeps CG coefficients, convergence masks and low-mode amplitudes
+    on the device. It packs sites contiguously, fuses the adjoint Wilson
+    product with the shift and inner product, and updates pairs of shifted
+    solutions in blocks of up to 24 iterations.
+  - Set `"overlap_solver" => "mixed_precision"` to use the same optimized
+    products and enable iterative refinement for `solve_DinvX!(x, D' * D, b)`
+    and the two-flavor overlap action. Outer CG combines vector updates with
+    the residual norm reduction. Correction solves use single-precision
+    Wilson products and shifted vectors. If progress stalls, the solver
+    restarts with full-precision products.
+- Check the true residual of every pole in public products and correct
+  individual solutions as needed. Mixed-precision solves verify the final
+  true residual against the existing squared absolute threshold `eps_CG`.
+  Direct solves retain their BiCG or BiCGStab method.
+- Both new options require JACC 1.5.1 or later, standard ComplexF64 SU(3)
+  spinors and links with a one-site halo, and boundary phases of ±1.
+  They require additional workspace. Unsupported selections raise `ArgumentError`.
+- Support both options on MPI process grids. Exchange spinors across each
+  split direction, apply phases at global boundaries and sum inner products
+  over the field communicator.
 - Add CPU and GPU regression tests for shifted systems, exact low modes,
   outer solves, forces, reversibility and MPI comparisons with a serial reference. See
   [the overlap guide](docs/src/overlap.md#optional-jacc-optimizations) and

@@ -6,7 +6,7 @@ include("test_communicator.jl")
 const DO = LatticeDiracOperators.Dirac_operators
 const flat = convert_to_normalvector
 
-function compare_poles(projected = false, blocked = false)
+function compare_poles(name)
     U = gauge_configuration((2, 2, 2, 2); halo = 1, process_grid = (1, 1, 1, 1),
                             comm = LDO_TEST_COMM, start = :hot, seed = 31, verbose = 0)
     x = Initialize_pseudofermion_fields(U[1], "Overlap")
@@ -15,8 +15,8 @@ function compare_poles(projected = false, blocked = false)
         "lower_bound" => 0.1, "upper_bound" => 3.0, "sign_tolerance" => 1e-12,
         "number_of_poles" => 20, "verbose_level" => 0)
     old = Dirac_operator(U, x, p)
-    name = blocked ? :blocked_multi_shift_cg : projected ? :device_projection : :fused_multi_shift_cg
-    D = Dirac_operator(U, x, merge(p, Dict("overlap_solver" => name)))
+    D = name == :optimized ? Dirac_operator(U, x, merge(p, Dict("overlap_solver" => name))) :
+                             DO._overlap_operator(U, x, p, name)
     @test old.overlap_solver == :standard
     @test D.overlap_solver == name
     @test D(U).overlap_solver == name
@@ -78,7 +78,7 @@ function check_projection()
     end
     set_lowmodes!(ref, values, modes)
     y, z = similar(x), similar(x)
-    for option in ("device_projection", "blocked_multi_shift_cg")
+    for option in ("optimized", "mixed_precision")
         D = Dirac_operator(U, x, merge(params, Dict("overlap_solver"=>option)))
         mul!(y, D, x)
         previous = D.work
@@ -117,21 +117,30 @@ function check_selection()
     params = Dict{String,Any}("Dirac_operator"=>"Overlap", "M"=>-1., "mass"=>0.5,
         "lower_bound"=>0.1, "upper_bound"=>3., "number_of_poles"=>4, "verbose_level"=>0)
     x = Initialize_pseudofermion_fields(U[1], "Overlap")
-    for value in (true, "unknown")
+    @test Dirac_operator(U,x,params).overlap_solver == :standard
+    for value in (true, "unknown", :fused_multi_shift_cg, :device_projection,
+                  "blocked_multi_shift_cg", :fused_outer_cg, "mixed_precision_cg")
         @test_throws ArgumentError Dirac_operator(U,x,merge(params,Dict("overlap_solver"=>value)))
     end
-    @test_throws ArgumentError Dirac_operator(U,x,merge(params,Dict("jacc_blocked"=>1)))
-    @test_throws ArgumentError Dirac_operator(U,x,merge(params,
-        Dict{String,Any}("overlap_solver"=>"standard","jacc_outer"=>true)))
-    if pkgversion(JACC) >= v"1.5.1"
-        D = Dirac_operator(U,x,merge(params,Dict("jacc_blocked"=>true)))
-        @test D.overlap_solver == :blocked_multi_shift_cg
+    for key in ("jacc_shifted", "jacc_projected", "jacc_blocked", "jacc_outer", "jacc_mixed")
+        @test_throws ArgumentError Dirac_operator(U,x,merge(params,Dict(key=>true)))
+    end
+    for name in (:standard, :optimized, :mixed_precision), value in (name, String(name))
+        p = merge(params,Dict("overlap_solver"=>value))
+        if name == :standard || pkgversion(JACC) >= v"1.5.1"
+            D = Dirac_operator(U,x,p)
+            @test D.overlap_solver == D(U).overlap_solver == name
+            @test DO._uses_blocked_shifts(D) == (name != :standard)
+            @test DO._uses_outer_cg(D) == (name == :mixed_precision)
+        else
+            @test_throws ArgumentError Dirac_operator(U,x,p)
+        end
     end
     if ldo_test_comm_size() == 1
         for b in (Initialize_pseudofermion_fields(U[1],"Overlap"; boundarycondition=(1,1,1,0)),
                   Initialize_pseudofermion_fields(U[1],"Overlap"; layout=EvenOddLayout()))
             @test Dirac_operator(U,b,params).overlap_solver == :standard
-            for name in (:blocked_multi_shift_cg, :mixed_precision_cg)
+            for name in (:optimized, :mixed_precision)
                 @test_throws ArgumentError Dirac_operator(U,b,merge(params,Dict("overlap_solver"=>name)))
             end
         end
@@ -143,9 +152,9 @@ end
 end
 if ldo_test_comm_size() == 1 && pkgversion(JACC) >= v"1.5.1"
     @testset "Resident overlap shifts on $(JACC.backend)" begin
-        compare_poles()
-        compare_poles(true)
-        compare_poles(true, true)
+        for name in (:fused_multi_shift_cg, :device_projection, :optimized)
+            compare_poles(name)
+        end
     end
     @testset "Projected JACC overlap on $(JACC.backend)" begin
         check_projection()

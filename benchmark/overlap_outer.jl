@@ -4,7 +4,7 @@ JACC.@init_backend
 using Gaugefields, LatticeDiracOperators, LinearAlgebra, Statistics
 import LatticeMatrices
 
-const options = (:blocked_multi_shift_cg, :fused_outer_cg, :mixed_precision_cg)
+const options = (:standard, :optimized, :mixed_precision)
 record(args...) = (println(join(args, ",")); flush(stdout))
 
 function measure(L, reps, mass)
@@ -22,10 +22,10 @@ function measure(L, reps, mass)
     reference, x, r = similar(b), similar(b), similar(b)
     record("config",JACC.backend,Threads.nthreads(),L,reps,mass,VERSION,pkgversion(JACC),
            pkgversion(LatticeMatrices),pkgversion(LatticeDiracOperators))
-    times = zeros(reps,3)
+    times = zeros(reps,length(ops))
     for trial in 0:reps, j in eachindex(ops)
         # Warm up each solver once. Rotate first/middle/last over measured runs.
-        k = mod1(j + max(0, trial-1), 3)
+        k = mod1(j + max(0, trial-1), length(ops))
         D = ops[k]
         @assert D.overlap_solver == options[k]
         A = D' * D

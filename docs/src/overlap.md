@@ -78,57 +78,46 @@ outside the specified interval or an insufficient number of poles.
 
 ## Optional JACC optimizations
 
-Set `overlap_solver` when constructing the operator. The default is
-`standard`. For repeated products, start with `blocked_multi_shift_cg`.
+Choose `overlap_solver` when constructing the operator. Omitting it keeps
+the original solver. The names can be strings or symbols.
+
+| Solver | When to use it |
+| --- | --- |
+| `standard` (default) | Keep the original behavior and memory requirements. |
+| `optimized` | Accelerate products such as `mul!(y, D, b)` while keeping the existing outer solver. |
+| `mixed_precision` | Use the same optimized products and enable iterative refinement for `D' * D` solves and the two-flavor action. |
+
+For example, using the fields and parameters from the example above,
 
 ```julia
-fast = Dirac_operator(U, b, merge(p, Dict("overlap_solver" => "blocked_multi_shift_cg")))
+fast = Dirac_operator(U, b, merge(p, Dict("overlap_solver" => "optimized")))
 @show fast.overlap_solver
 mul!(y, fast, b)
 ```
 
-Names can be strings or symbols. Each row includes the preceding optimizations.
+Both optional modes use blocked multi-shift CG and fuse the adjoint Wilson
+product with the shift and inner product. They keep projection amplitudes
+and CG coefficients on the device. Public products check the true residual
+of each pole. Both modes store up to 24 residual spinors in addition to
+compact links and work vectors.
 
-| Solver | Additional work performed on the field's device |
-| --- | --- |
-| `fused_multi_shift_cg` | Keep shifted CG coefficients and masks on the device, share a residual read across four poles and poll status every 12 iterations. |
-| `device_projection` | Compute projection amplitudes and the stopping threshold on the device. Use the previous iteration count to schedule status reads, even without low modes. |
-| `blocked_multi_shift_cg` | Repack links on each solve, use contiguous site storage, fuse the adjoint Wilson product with the shift and inner product, and replay pairs of shifted updates in blocks of 24 iterations. |
-| `fused_outer_cg` | Keep the outer CG coefficients on the device and reduce the residual norm while updating the solution and residual. |
-| `mixed_precision_cg` | Apply iterative refinement using single-precision Wilson products and shifted vectors in the correction solves. |
+Both require JACC ≥ 1.5.1, standard ComplexF64 SU(3) spinors and links
+with a one-site halo, and periodic or antiperiodic boundary conditions.
+Unsupported selections raise `ArgumentError` at construction.
 
-Public products stop updating converged solutions and check the true
-residual of each pole. Blocking stores 24 residual spinors in addition
-to compact links and work vectors. Try `device_projection` if memory is tight.
-
-The optimized solver requires JACC ≥ 1.5.1 and double-precision
-SU(3) spinors with a one-site halo. Projection and blocking require standard
-spinor storage. Blocking also requires boundary phases of ±1 and standard
-double-precision gauge fields with a matching one-site halo. Unsupported
-selections raise `ArgumentError` when constructing the operator.
-
-All choices work with MPI. Each rank keeps its local fields and uses
-the field communicator for global inner products, including projections
-and convergence tests. The blocked stencil exchanges spinor faces before
-each Wilson hop in every split direction. Boundary phases apply only at
-the global edges. The correction solves exchange faces in the precision
-of their work vectors.
-
-Run `benchmark/overlap_jacc.jl 16 7` with Julia in the selected JACC
-environment to compare seven applications on a hot 16³ × 32 lattice.
-Append `projected` to use a periodic cold lattice with three exact modes.
-The benchmark reports relative output differences, the largest true
-relative residual over all poles and synchronized timings after warmup.
+All three modes support MPI. Each rank exchanges spinor faces in each
+split direction and applies boundary phases only at global edges.
+Inner products, projections and convergence tests use the field communicator.
 
 ### Outer CG and mixed precision
 
-Use `fused_outer_cg` or `mixed_precision_cg` for the normal equations and the solves
-inside the two-flavor overlap action. Both include `blocked_multi_shift_cg`.
-The direct solve `solve_DinvX!(x, D, b)` keeps its BiCG or BiCGStab method.
+Choose `mixed_precision` to use single-precision Wilson products and shifted
+vectors in correction solves. Applying `D` or `D'` alone uses the same
+precision as `optimized`. A direct solve with `solve_DinvX!(x, D, b)` keeps
+its BiCG or BiCGStab method.
 
 ```julia
-Dfast = Dirac_operator(U, b, merge(p, Dict("overlap_solver" => "mixed_precision_cg")))
-@show Dfast.overlap_solver
+Dfast = Dirac_operator(U, b, merge(p, Dict("overlap_solver" => "mixed_precision")))
 x = zero(b)
 A = Dfast' * Dfast
 solve_DinvX!(x, A, b)
@@ -138,26 +127,23 @@ axpby!(-1, b, 1, z)
 sea = FermiAction(Dfast, Dict("Nf" => 2))
 ```
 
-The outer CG uses the supplied initial guess. During iteration, it sums
-the compact pole solutions directly and skips per-pole residual repairs.
-Before accepting a solution it recomputes the true residual with the
-public products, including all pole checks, and enforces the absolute
-tolerance `sqrt(eps_CG)`. It restarts from that residual if necessary.
-The iteration limit applies across all corrections. The action starts
-each solve from zero.
-
-With `fused_outer_cg`, the compact products use the original sign tolerance.
-With `mixed_precision_cg`, the correction solves use the same poles and an inner
-relative target of 2e-6. The outer vectors, low-mode projection, true
-residual checks, action and force evaluation retain double precision.
-If a correction fails or stalls, the solver restarts with full-precision
-products. The additional compact single-precision workspace includes
+Outer CG uses the supplied initial guess. The action starts each solve from
+zero. Correction solves use the same poles and an inner relative target of
+2e-6. They sum compact pole solutions directly during iteration. The outer
+vectors, low-mode projection, true residual checks, action and force evaluation
+retain double precision. The additional single-precision workspace includes
 another 24 residual spinors. Its links are refreshed at every solve.
 
-Run `benchmark/overlap_outer.jl 16 3` in the same environment to time
-the normal solves with `blocked_multi_shift_cg`, `fused_outer_cg` and `mixed_precision_cg`.
-The benchmark checks each solution against the same full-precision
-operator and reports the difference from the blocked reference solution.
+Before accepting a solution, the solver recomputes the true residual with
+the public products, including all pole checks, and enforces the absolute
+tolerance `sqrt(eps_CG)`. If a correction fails or stalls, the solver restarts
+with full-precision products. The iteration limit applies across all corrections.
+
+Run `benchmark/overlap_jacc.jl 16 7` to compare standard and optimized
+products on a hot 16³ × 32 lattice. Append `projected` for a periodic cold
+lattice with three exact modes. Run `benchmark/overlap_outer.jl 16 3` to
+compare normal solves for all three modes. Both scripts use the standard
+operator as a reference and report synchronized timings after warmup.
 
 ## Project low modes
 

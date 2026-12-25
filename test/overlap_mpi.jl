@@ -5,6 +5,13 @@ using Gaugefields, LatticeDiracOperators, LatticeMatrices, LinearAlgebra, Test
 include("test_communicator.jl")
 const flat = convert_to_normalvector
 
+function test_operator(U, b, params, name)
+    if name in (:fused_multi_shift_cg, :device_projection, :fused_outer_cg)
+        return LatticeDiracOperators.Dirac_operators._overlap_operator(U,b,params,name)
+    end
+    return Dirac_operator(U,b,merge(params,Dict("overlap_solver"=>name)))
+end
+
 # Use exactly the same links and source on COMM_SELF and on the full grid.
 # The serial reference has no knowledge of rank boundaries.
 function compare_grid(grid)
@@ -31,18 +38,22 @@ function compare_grid(grid)
     ref = Dirac_operator(V,src,params)
     expected, result = similar(src), similar(b)
     mul!(expected,ref,src)
-    for name in (:fused_multi_shift_cg, :device_projection, :blocked_multi_shift_cg,
-                 :fused_outer_cg, :mixed_precision_cg)
-        D = Dirac_operator(U,b,merge(params,Dict("overlap_solver"=>name)))
+    for name in (:fused_multi_shift_cg, :device_projection, :optimized,
+                 :fused_outer_cg, :mixed_precision)
+        D = test_operator(U,b,params,name)
         @test D.overlap_solver == name
         mul!(result,D,b)
         @test flat(result) ≈ flat(expected) rtol=1e-11
         @test !isnothing(D.work.shifted)
-        if name in (:fused_outer_cg, :mixed_precision_cg)
+        if name in (:optimized, :fused_outer_cg, :mixed_precision)
             @test all(d -> (grid[d] > 1) == !isnothing(D.work.block.faces[d]), 1:4)
             x = zero(b)
             solve_DinvX!(x,D'*D,b)
-            @test D.work.correction.predicted[] > 0
+            if name == :optimized
+                @test isnothing(D.work.correction)
+            else
+                @test D.work.correction.predicted[] > 0
+            end
             y = similar(src)
             substitute_fermion!(y,flat(x))
             mul!(y,ref'*ref,y)
@@ -68,13 +79,13 @@ function check_projection(grid)
     set_lowmodes!(ref,[1/3],[mode])
     expected = similar(b)
     apply_sign!(expected,ref,b)
-    for name in (:device_projection, :mixed_precision_cg)
-        D = Dirac_operator(U,b,merge(params,Dict("overlap_solver"=>name)))
+    for name in (:device_projection, :mixed_precision)
+        D = test_operator(U,b,params,name)
         set_lowmodes!(D,[1/3],[mode])
         apply_sign!(y,D,b)
         @test flat(y) ≈ flat(expected) rtol=1e-11
         @test dot(mode,y) ≈ dot(mode,b) atol=1e-11
-        if name == :mixed_precision_cg
+        if name == :mixed_precision
             x = zero(b)
             solve_DinvX!(x,D'*D,b)
             mul!(y,ref'*ref,x)

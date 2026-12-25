@@ -5,7 +5,8 @@ using Gaugefields, LatticeDiracOperators, LinearAlgebra, Statistics
 import LatticeMatrices
 
 const DO = LatticeDiracOperators.Dirac_operators
-const variants = (:standard, :fused_multi_shift_cg, :device_projection, :blocked_multi_shift_cg)
+# mixed_precision uses the same product as optimized.
+const variants = (:standard, :optimized)
 record(args...) = (println(join(args, ",")); flush(stdout))
 
 # Pass "projected" as the third argument to add three exact zero-momentum
@@ -33,7 +34,7 @@ function measure(L, reps, projected)
     params = Dict{String,Any}("Dirac_operator"=>"Overlap", "M"=>-1.0, "mass"=>0.5,
         "number_of_poles"=>16, "lower_bound"=>0.1, "upper_bound"=>3.0,
         "sign_tolerance"=>1e-12, "verbose_level"=>0)
-    ops = [Dirac_operator(U,x,merge(params,Dict("overlap_solver"=>variants[k]))) for k in 1:4]
+    ops = [Dirac_operator(U,x,merge(params,Dict("overlap_solver"=>name))) for name in variants]
     reference, y, r = similar(x), similar(x), similar(x)
     record("config", JACC.backend, Threads.nthreads(), L, VERSION, pkgversion(JACC),
            pkgversion(LatticeMatrices), pkgversion(LatticeDiracOperators))
@@ -63,8 +64,8 @@ function measure(L, reps, projected)
     end
     JACC.synchronize()
     GC.gc()
-    times = zeros(reps,4)
-    for trial in 1:reps, k in (isodd(trial) ? (1:4) : (4:-1:1))
+    times = zeros(reps,length(ops))
+    for trial in 1:reps, k in (isodd(trial) ? eachindex(ops) : reverse(eachindex(ops)))
         JACC.synchronize()
         times[trial,k] = @elapsed begin
             mul!(y,ops[k],x)
@@ -72,7 +73,7 @@ function measure(L, reps, projected)
         end
         record("sample",variants[k],trial,times[trial,k])
     end
-    for k in 1:4
+    for k in eachindex(ops)
         t = times[:,k]
         record("seconds",variants[k],median(t),minimum(t),maximum(t),median(times[:,1])/median(t))
     end
