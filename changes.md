@@ -1,5 +1,37 @@
 # Changes
 
+## v1.3.2
+
+- Add two optional overlap solvers. Omitting `overlap_solver` or setting it
+  to `"standard"` keeps the existing solver. All three choices use the same
+  rational approximation.
+  - Set `"overlap_solver" => "optimized"` to accelerate overlap products.
+    This keeps CG coefficients, convergence masks and low-mode amplitudes
+    on the device. It packs sites contiguously, fuses the adjoint Wilson
+    product with the shift and inner product, and updates pairs of shifted
+    solutions in blocks of up to 24 iterations.
+  - Set `"overlap_solver" => "mixed_precision"` to use the same optimized
+    products and enable iterative refinement for `solve_DinvX!(x, D' * D, b)`
+    and the two-flavor overlap action. Outer CG combines vector updates with
+    the residual norm reduction. Correction solves use single-precision
+    Wilson products and shifted vectors. If progress stalls, the solver
+    restarts with full-precision products.
+- Check the true residual of every pole in public products and correct
+  individual solutions as needed. Mixed-precision solves verify the final
+  true residual against the existing squared absolute threshold `eps_CG`.
+  Direct solves retain their BiCG or BiCGStab method.
+- Both new options require JACC 1.5.1 or later, standard ComplexF64 SU(3)
+  spinors and links with a one-site halo, and boundary phases of ±1.
+  They require additional workspace. Unsupported selections raise `ArgumentError`.
+- Support both options on MPI process grids. Exchange spinors across each
+  split direction, apply phases at global boundaries and sum inner products
+  over the field communicator.
+- Add CPU and GPU regression tests for shifted systems, exact low modes,
+  outer solves, forces, reversibility and MPI comparisons with a serial reference. See
+  [the overlap guide](docs/src/overlap.md#optional-jacc-optimizations) and
+  the benchmarks for [products](benchmark/overlap_jacc.jl) and
+  [normal equations](benchmark/overlap_outer.jl).
+
 ## v1.3.1
 
 - Fix the sign of the legacy 2D domain-wall force and momentum update.
@@ -79,7 +111,7 @@
   Allocate the diagonal inverse matrices on the same device as the spinor,
   including for packed GPU layouts.
 - Apply one Wilson hopping block with `wilson_hop!` and `evenodd_view`.
-  See the [one-parity timings](benchmark/bridgepp/parity/README.md).
+  See the [one-parity timings](docs/src/wilson_parity.md).
 - Use projected MPI halo exchange where supported for Wilson D†D. Reuse
   reduction storage and fuse updates in double-precision SU(3) Wilson CG.
   Packed fields process the contiguous interior in physical order.
@@ -96,7 +128,7 @@
   for unsmeared two-flavor Wilson and Wilson-Clover with LatticeMatrices
   fields, including the Bridge++ provider. Pass `reuse_noise=false` to
   `refresh_pseudofermion!` to recompute the initial action.
-- Add a [paired Wilson benchmark](benchmark/bridgepp/wilson_layouts.md)
+- Add a [paired Wilson benchmark](docs/src/wilson_layouts.md)
   for LDO and native Bridge++ fields with residual checks. These timings
   were collected with Gaugefields 1.1.18 and LatticeMatrices 1.3.0 before
   the dependency update.

@@ -50,6 +50,11 @@ function sample_pseudofermions!(phi::AbstractFermionfields, U, a::OverlapFermiAc
 end
 
 function _overlap_action_solve!(fields, D, phi)
+    if _uses_outer_cg(D)
+        x, r, p, q = fields
+        _overlap_outer!(x, D, phi, r, p, q, D.eps_CG, D.MaxCGstep; zero_start=true)
+        return x
+    end
     # The one-shift path starts from zero and verifies the true outer residual.
     x, r, p, q = fields
     shiftedcg([x], [0.0], x, DdagD_operator(D), phi; eps=D.eps_CG,

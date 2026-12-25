@@ -76,6 +76,75 @@ outside the specified interval or an insufficient number of poles.
   projection. The gauge links are borrowed, so in-place changes cannot
   automatically invalidate eigenvectors.
 
+## Optional JACC optimizations
+
+Choose `overlap_solver` when constructing the operator. Omitting it keeps
+the original solver. The names can be strings or symbols.
+
+| Solver | When to use it |
+| --- | --- |
+| `standard` (default) | Keep the original behavior and memory requirements. |
+| `optimized` | Accelerate products such as `mul!(y, D, b)` while keeping the existing outer solver. |
+| `mixed_precision` | Use the same optimized products and enable iterative refinement for `D' * D` solves and the two-flavor action. |
+
+For example, using the fields and parameters from the example above,
+
+```julia
+fast = Dirac_operator(U, b, merge(p, Dict("overlap_solver" => "optimized")))
+@show fast.overlap_solver
+mul!(y, fast, b)
+```
+
+Both optional modes use blocked multi-shift CG and fuse the adjoint Wilson
+product with the shift and inner product. They keep projection amplitudes
+and CG coefficients on the device. Public products check the true residual
+of each pole. Both modes store up to 24 residual spinors in addition to
+compact links and work vectors.
+
+Both require JACC ≥ 1.5.1, standard ComplexF64 SU(3) spinors and links
+with a one-site halo, and periodic or antiperiodic boundary conditions.
+Unsupported selections raise `ArgumentError` at construction.
+
+All three modes support MPI. Each rank exchanges spinor faces in each
+split direction and applies boundary phases only at global edges.
+Inner products, projections and convergence tests use the field communicator.
+
+### Outer CG and mixed precision
+
+Choose `mixed_precision` to use single-precision Wilson products and shifted
+vectors in correction solves. Applying `D` or `D'` alone uses the same
+precision as `optimized`. A direct solve with `solve_DinvX!(x, D, b)` keeps
+its BiCG or BiCGStab method.
+
+```julia
+Dfast = Dirac_operator(U, b, merge(p, Dict("overlap_solver" => "mixed_precision")))
+x = zero(b)
+A = Dfast' * Dfast
+solve_DinvX!(x, A, b)
+mul!(z, A, x)
+axpby!(-1, b, 1, z)
+@show sqrt(real(dot(z,z))) sqrt(Dfast.eps_CG)
+sea = FermiAction(Dfast, Dict("Nf" => 2))
+```
+
+Outer CG uses the supplied initial guess. The action starts each solve from
+zero. Correction solves use the same poles and an inner relative target of
+2e-6. They sum compact pole solutions directly during iteration. The outer
+vectors, low-mode projection, true residual checks, action and force evaluation
+retain double precision. The additional single-precision workspace includes
+another 24 residual spinors. Its links are refreshed at every solve.
+
+Before accepting a solution, the solver recomputes the true residual with
+the public products, including all pole checks, and enforces the absolute
+tolerance `sqrt(eps_CG)`. If a correction fails or stalls, the solver restarts
+with full-precision products. The iteration limit applies across all corrections.
+
+Run `benchmark/overlap_jacc.jl 16 7` to compare standard and optimized
+products on a hot 16³ × 32 lattice. Append `projected` for a periodic cold
+lattice with three exact modes. Run `benchmark/overlap_outer.jl 16 3` to
+compare normal solves for all three modes. Both scripts use the standard
+operator as a reference and report synchronized timings after warmup.
+
 ## Project low modes
 
 For small lattices `overlap_lowmodes` runs the Sakurai–Sugiura solver,

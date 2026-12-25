@@ -82,7 +82,7 @@ The odd sites of `y` are unchanged. Swap the two flags for odd output.
 The result excludes the diagonal term. Call `set_wing_fermion!(y)` when
 you need a complete output halo. All global extents and the local x extent
 must be even. For a full D use `mul!(y, D, x)` with `LinearAlgebra`.
-See the [single-parity comparison](../../benchmark/bridgepp/parity/README.md).
+See the [single-parity comparison](wilson_parity.md).
 
 ## Common operator parameters
 

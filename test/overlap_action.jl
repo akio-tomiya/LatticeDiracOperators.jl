@@ -30,7 +30,7 @@ function check_derivative(provider, U, mu, T)
     @test isapprox(prediction, fd; rtol=2e-6, atol=1e-8)
 end
 
-function check_actions()
+function check_actions(; option=:standard)
     grid = (1,1,1,ldo_test_comm_size())
     U = gauge_configuration((2,2,2,2*grid[4]); halo=1, process_grid=grid,
         comm=LDO_TEST_COMM, start=:hot, seed=31, verbose=0)
@@ -38,7 +38,9 @@ function check_actions()
     pars = Dict{String,Any}("Dirac_operator"=>"Overlap", "M"=>-1., "mass"=>0.9,
         "number_of_poles"=>5, "lower_bound"=>0.1, "upper_bound"=>3.,
         "sign_tolerance"=>1e-13, "eps_CG"=>1e-21, "verbose_level"=>0)
+    pars["overlap_solver"] = option
     D = Dirac_operator(U, noise, pars)
+    @test D.overlap_solver == option
     @test_throws ArgumentError FermiAction(D, Dict("Nf"=>1))
     @test_throws ArgumentError TopologyFixingAction(D; mu=0)
     @test_throws ArgumentError TopologyFixingAction(D; tolerance=Inf)
@@ -80,5 +82,9 @@ end
 
 @testset "Fixed topology and overlap MD on $(JACC.backend)" begin
     check_actions()
+    if pkgversion(JACC) >= v"1.5.1"
+        check_actions(; option=:optimized)
+        check_actions(; option=:mixed_precision)
+    end
 end
 end
