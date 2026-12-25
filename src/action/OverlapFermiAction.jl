@@ -50,7 +50,7 @@ function sample_pseudofermions!(phi::AbstractFermionfields, U, a::OverlapFermiAc
 end
 
 function _overlap_action_solve!(fields, D, phi)
-    if D.jacc_outer
+    if _uses_outer_cg(D)
         x, r, p, q = fields
         _overlap_outer!(x, D, phi, r, p, q, D.eps_CG, D.MaxCGstep; zero_start=true)
         return x

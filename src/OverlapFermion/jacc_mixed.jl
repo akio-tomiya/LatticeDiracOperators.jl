@@ -9,7 +9,7 @@ end
 function _jacc_correction(x, D, full_block)
     # A full-precision CG iteration can reuse the regular block. Its pole
     # solutions are needed only until the weighted sum has been formed.
-    block = D.jacc_mixed ? _jb_workspace(x, length(D.rational.shifts), Float32) : full_block
+    block = _uses_mixed_precision(D) ? _jb_workspace(x, length(D.rational.shifts), Float32) : full_block
     return _JACCCorrection(block, JACC.to_device(copy(D.rational.weights)), Ref(0))
 end
 
@@ -66,8 +66,9 @@ function _jm_hermitian!(y, D, x, w, mp)
     elseif status === :converged
         JACC.parallel_for(JACC.launch_spec(sync=false), 12v, _jm_combine!, bl.p,
                           bl.b, bl.x, c.constant, mp.weights)
+        _jb_exchange!(bl, x.f, bl.p)
         JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_forward!, dim, bl.links,
-                          bl.p, bl.tmp, T(κ))
+                          bl.p, bl.tmp, T(κ), map(_jb_received, bl.faces))
         JACC.parallel_for(JACC.launch_spec(sync=false), v, _jm_gamma5!, dim, v,
                           bl.tmp, layout_storage(y))
     else

@@ -15,10 +15,11 @@ function compare_poles(projected = false, blocked = false)
         "lower_bound" => 0.1, "upper_bound" => 3.0, "sign_tolerance" => 1e-12,
         "number_of_poles" => 20, "verbose_level" => 0)
     old = Dirac_operator(U, x, p)
-    D = Dirac_operator(U, x, merge(p, Dict("jacc_shifted" => true, "jacc_projected" => projected, "jacc_blocked" => blocked)))
-    @test !old.jacc_shifted && D(U).jacc_shifted
-    @test D.jacc_projected == projected
-    @test D.jacc_blocked == blocked
+    name = blocked ? :blocked_multi_shift_cg : projected ? :device_projection : :fused_multi_shift_cg
+    D = Dirac_operator(U, x, merge(p, Dict("overlap_solver" => name)))
+    @test old.overlap_solver == :standard
+    @test D.overlap_solver == name
+    @test D(U).overlap_solver == name
     b = flat(x)
     r, t = similar(x), similar(x)
     A = DO.DdagD_Wilson_operator(D.kernel)
@@ -77,8 +78,8 @@ function check_projection()
     end
     set_lowmodes!(ref, values, modes)
     y, z = similar(x), similar(x)
-    for option in ("jacc_projected", "jacc_blocked")
-        D = Dirac_operator(U, x, merge(params, Dict(option=>true)))
+    for option in ("device_projection", "blocked_multi_shift_cg")
+        D = Dirac_operator(U, x, merge(params, Dict("overlap_solver"=>option)))
         mul!(y, D, x)
         previous = D.work
         set_lowmodes!(D, values, modes)
@@ -109,33 +110,36 @@ function check_projection()
     end
 end
 
-function check_fallback()
+function check_selection()
     grid = (1, 1, 1, ldo_test_comm_size())
-    U = gauge_configuration((2, 2, 2, 2grid[4]); halo = 1, process_grid = grid,
-        comm = LDO_TEST_COMM, start = :hot, seed = 31, verbose = 0)
-    params = Dict{String, Any}("Dirac_operator" => "Overlap", "M" => -1., "mass" => 0.5,
-        "lower_bound" => 0.1, "upper_bound" => 3., "number_of_poles" => 4, "verbose_level" => 0)
+    U = gauge_configuration((2, 2, 2, 2grid[4]); halo=1, process_grid=grid,
+        comm=LDO_TEST_COMM, start=:hot, seed=31, verbose=0)
+    params = Dict{String,Any}("Dirac_operator"=>"Overlap", "M"=>-1., "mass"=>0.5,
+        "lower_bound"=>0.1, "upper_bound"=>3., "number_of_poles"=>4, "verbose_level"=>0)
     x = Initialize_pseudofermion_fields(U[1], "Overlap")
-    @test_throws ArgumentError Dirac_operator(U, x, merge(params, Dict("jacc_blocked" => 1)))
-    fields = grid[4] == 1 ?
-        (Initialize_pseudofermion_fields(U[1], "Overlap"; boundarycondition = (1, 1, 1, 0)),
-         Initialize_pseudofermion_fields(U[1], "Overlap"; layout = EvenOddLayout())) : (x, )
-    for b in fields
-        gauss_distribution_fermion!(b;seed = 51)
-        D = Dirac_operator(U, b, merge(params, Dict("jacc_blocked" => true)))
-        @test !D.jacc_blocked && !D.jacc_projected && !D.jacc_shifted
-        mixed = Dirac_operator(U, b, merge(params, Dict("jacc_mixed" => true)))
-        @test !mixed.jacc_mixed && !mixed.jacc_outer && !mixed.jacc_blocked
-        old = Dirac_operator(U, b, params)
-        y, z = similar(b), similar(b)
-        mul!(y, D, b)
-        mul!(z, old, b)
-        @test flat(y) ≈ flat(z) rtol = 1e-11
+    for value in (true, "unknown")
+        @test_throws ArgumentError Dirac_operator(U,x,merge(params,Dict("overlap_solver"=>value)))
+    end
+    @test_throws ArgumentError Dirac_operator(U,x,merge(params,Dict("jacc_blocked"=>1)))
+    @test_throws ArgumentError Dirac_operator(U,x,merge(params,
+        Dict{String,Any}("overlap_solver"=>"standard","jacc_outer"=>true)))
+    if pkgversion(JACC) >= v"1.5.1"
+        D = Dirac_operator(U,x,merge(params,Dict("jacc_blocked"=>true)))
+        @test D.overlap_solver == :blocked_multi_shift_cg
+    end
+    if ldo_test_comm_size() == 1
+        for b in (Initialize_pseudofermion_fields(U[1],"Overlap"; boundarycondition=(1,1,1,0)),
+                  Initialize_pseudofermion_fields(U[1],"Overlap"; layout=EvenOddLayout()))
+            @test Dirac_operator(U,b,params).overlap_solver == :standard
+            for name in (:blocked_multi_shift_cg, :mixed_precision_cg)
+                @test_throws ArgumentError Dirac_operator(U,b,merge(params,Dict("overlap_solver"=>name)))
+            end
+        end
     end
 end
 
-@testset "Overlap fallback on $(JACC.backend)" begin
-    check_fallback()
+@testset "Overlap solver selection on $(JACC.backend)" begin
+    check_selection()
 end
 if ldo_test_comm_size() == 1 && pkgversion(JACC) >= v"1.5.1"
     @testset "Resident overlap shifts on $(JACC.backend)" begin

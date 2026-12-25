@@ -2,21 +2,22 @@
 
 ## v1.3.2
 
-- Add five cumulative JACC options for the overlap operator.
-  The default solver and the rational approximation are unchanged.
-  - `"jacc_shifted" => true` keeps the CG scalars and convergence masks
+- Select the overlap algorithm with `"overlap_solver" => "blocked_multi_shift_cg"`
+  or another name below. The default is `standard`. Each optimized algorithm
+  includes the preceding optimizations and uses the same rational approximation.
+  - `fused_multi_shift_cg` keeps the CG scalars and convergence masks
     on the field's device and shares residual reads across four shifts.
-  - `"jacc_projected" => true` also keeps low-mode amplitudes and the
+  - `device_projection` also keeps low-mode amplitudes and the
     residual threshold on the device. The previous solve determines when
     to poll for convergence without changing the stopping criterion.
-  - `"jacc_blocked" => true` also packs sites contiguously, fuses the
+  - `blocked_multi_shift_cg` also packs sites contiguously, fuses the
     adjoint Wilson product with the shift and inner product, and updates
     pairs of shifted solutions from up to 24 stored residuals at a time.
     This option uses additional memory.
-  - `"jacc_outer" => true` keeps outer CG coefficients on the device and
+  - `fused_outer_cg` keeps outer CG coefficients on the device and
     combines vector updates with the residual norm reduction. During CG,
     it sums the packed pole solutions directly without per-pole repairs.
-  - `"jacc_mixed" => true` uses single-precision Wilson products and shifted
+  - `mixed_precision_cg` uses single-precision Wilson products and shifted
     vectors in correction solves. It recomputes the true residual with the
     original operator and switches to full precision if progress stalls.
 - Both outer CG options apply to `solve_DinvX!(x, D' * D, b)` and the
@@ -26,13 +27,16 @@
   final verification of each outer solve. Correct individual solutions
   when needed, refresh workspaces when shifts change and repack the
   correction links for each outer solve.
-- These options require JACC 1.5.1 or later, single-rank SU(3) fields
+- These options require JACC 1.5.1 or later and SU(3) fields
   with a one-site halo and double precision. Projection and blocking use
   standard spinor storage. Blocking also requires standard links with a
-  one-site halo and boundary phases of ±1. Unsupported layouts and
-  multi-rank runs retain the original solver.
+  one-site halo and boundary phases of ±1. An unsupported selection
+  raises `ArgumentError`.
+- Run all five optimized algorithms on MPI process grids. Exchange spinors
+  across each split direction, apply boundary phases at global boundaries
+  and sum inner products over the field communicator.
 - Add CPU and GPU regression tests for shifted systems, exact low modes,
-  outer solves, forces and reversibility, plus MPI fallback tests. See
+  outer solves, forces, reversibility and MPI comparisons with a serial reference. See
   [the overlap guide](docs/src/overlap.md#optional-jacc-optimizations) and
   the benchmarks for [products](benchmark/overlap_jacc.jl) and
   [normal equations](benchmark/overlap_outer.jl).

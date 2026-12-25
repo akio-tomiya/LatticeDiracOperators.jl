@@ -4,7 +4,7 @@ JACC.@init_backend
 using Gaugefields, LatticeDiracOperators, LinearAlgebra, Statistics
 import LatticeMatrices
 
-const options = ("jacc_blocked", "jacc_outer", "jacc_mixed")
+const options = (:blocked_multi_shift_cg, :fused_outer_cg, :mixed_precision_cg)
 record(args...) = (println(join(args, ",")); flush(stdout))
 
 function measure(L, reps, mass)
@@ -18,7 +18,7 @@ function measure(L, reps, mass)
         "number_of_poles"=>16, "lower_bound"=>0.1, "upper_bound"=>3.0,
         "sign_tolerance"=>1e-12, "eps_CG"=>target^2*b2, "MaxCGstep"=>1000,
         "verbose_level"=>0)
-    ops = [Dirac_operator(U,b,merge(params,Dict(opt=>true))) for opt in options]
+    ops = [Dirac_operator(U,b,merge(params,Dict("overlap_solver"=>opt))) for opt in options]
     reference, x, r = similar(b), similar(b), similar(b)
     record("config",JACC.backend,Threads.nthreads(),L,reps,mass,VERSION,pkgversion(JACC),
            pkgversion(LatticeMatrices),pkgversion(LatticeDiracOperators))
@@ -27,7 +27,7 @@ function measure(L, reps, mass)
         # Warm up each solver once. Rotate first/middle/last over measured runs.
         k = mod1(j + max(0, trial-1), 3)
         D = ops[k]
-        @assert D.jacc_blocked && D.jacc_outer == (k >= 2) && D.jacc_mixed == (k == 3)
+        @assert D.overlap_solver == options[k]
         A = D' * D
         clear_fermion!(x; sethalo=true)
         JACC.synchronize()

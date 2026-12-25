@@ -5,7 +5,7 @@ using Gaugefields, LatticeDiracOperators, LinearAlgebra, Statistics
 import LatticeMatrices
 
 const DO = LatticeDiracOperators.Dirac_operators
-const variants = ("default", "jacc_shifted", "jacc_projected", "jacc_blocked")
+const variants = (:standard, :fused_multi_shift_cg, :device_projection, :blocked_multi_shift_cg)
 record(args...) = (println(join(args, ",")); flush(stdout))
 
 # Pass "projected" as the third argument to add three exact zero-momentum
@@ -33,7 +33,7 @@ function measure(L, reps, projected)
     params = Dict{String,Any}("Dirac_operator"=>"Overlap", "M"=>-1.0, "mass"=>0.5,
         "number_of_poles"=>16, "lower_bound"=>0.1, "upper_bound"=>3.0,
         "sign_tolerance"=>1e-12, "verbose_level"=>0)
-    ops = [Dirac_operator(U,x,k==1 ? params : merge(params,Dict(variants[k]=>true))) for k in 1:4]
+    ops = [Dirac_operator(U,x,merge(params,Dict("overlap_solver"=>variants[k]))) for k in 1:4]
     reference, y, r = similar(x), similar(x), similar(x)
     record("config", JACC.backend, Threads.nthreads(), L, VERSION, pkgversion(JACC),
            pkgversion(LatticeMatrices), pkgversion(LatticeDiracOperators))
@@ -43,7 +43,7 @@ function measure(L, reps, projected)
     record("modes",length(first(ops).modes))
     x2 = real(dot(rhs,rhs))
     for (k,D) in pairs(ops)
-        @assert (D.jacc_shifted,D.jacc_projected,D.jacc_blocked) == (k>=2,k>=3,k==4)
+        @assert D.overlap_solver == variants[k]
         mul!(y,D,x)
         k == 1 && substitute_fermion!(reference,y)
         axpby!(-1,reference,1,y)

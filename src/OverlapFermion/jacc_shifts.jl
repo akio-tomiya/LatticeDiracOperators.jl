@@ -1,6 +1,6 @@
-# Single-rank Wilson overlap. The same JACC callbacks run on threads and accelerators.
+# Wilson overlap. The same JACC callbacks run on threads and accelerators.
 # The reductions, step lengths, shifted residual factors and stopping masks are
-# ordered on the default stream. Read a status word only at block boundaries.
+# ordered on the default stream. Multiple ranks share the reduced scalars.
 struct _JACCShifts{R, V, M}
     pap::R
     rr::R
@@ -24,6 +24,24 @@ function _js_reducer(T, count)
     return red
 end
 @inline _js_buffer(red) = red.workspace.ret
+
+@inline function _js_store!(i, dst, value)
+    @inbounds dst[1] = value
+    return nothing
+end
+
+# A local dot product must be summed over the field communicator before
+# computing any coefficient, projection or stopping mask. Only a scalar
+# crosses the host for MPI. The single-rank path remains asynchronous.
+function _js_reduce!(f, red, kernel::K, args::Vararg{Any,N}) where {K,N}
+    red(kernel, args...)
+    if !all(isone, f.dims)
+        buf = _js_buffer(red)
+        total = LatticeMatrices._allreduce_sum(only(JACC.to_host(buf)), f.comm)
+        JACC.parallel_for(JACC.launch_spec(sync=false), 1, _js_store!, buf, total)
+    end
+    return nothing
+end
 
 function _jacc_shifts(x, shifts)
     count = _cg_count(x.f)
@@ -207,8 +225,8 @@ function _js_loop!(ws, work, A, rhs, xs, cg, shifts, tol2, maxsteps, b2, correct
     for it in 1:maxsteps
         _shiftedcg_product!(work, q, A, p)
         _mark_halo_dirty!(q.f)
-        ws.pap(_cg_shift_dot_kernel!, dims, P, Q, shifts[seed])
-        ws.rr(_js_seed!, dims, X, R, P, Q, s, _js_buffer(ws.pap), it == 1 && iszero(correction))
+        _js_reduce!(p.f, ws.pap, _cg_shift_dot_kernel!, dims, P, Q, shifts[seed])
+        _js_reduce!(rhs.f, ws.rr, _js_seed!, dims, X, R, P, Q, s, _js_buffer(ws.pap), it == 1 && iszero(correction))
         JACC.parallel_for(JACC.launch_spec(sync=false), 1, _js_coeff!, s, c, ws.shifts, _js_buffer(ws.pap),
                           _js_buffer(ws.rr), tol2, n, ws.status, it)
         _mark_halo_dirty!(p.f)
@@ -237,7 +255,7 @@ function _js_check!(ws, work, A, rhs, xs, q, shifts, k)
     x = xs[k]
     _mark_halo_dirty!(x.f)
     _shiftedcg_product!(work, q, A, x)
-    ws.rr(_js_residual!, _cg_dims(q.f), layout_storage(q), layout_storage(x), layout_storage(rhs), shifts[k])
+    _js_reduce!(rhs.f, ws.rr, _js_residual!, _cg_dims(q.f), layout_storage(q), layout_storage(x), layout_storage(rhs), shifts[k])
     JACC.parallel_for(JACC.launch_spec(sync=false), 1, _js_save!, ws.residuals, k, _js_buffer(ws.rr))
     _cg_finish!(work, x)
 end

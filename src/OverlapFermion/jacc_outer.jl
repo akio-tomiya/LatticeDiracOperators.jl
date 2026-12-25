@@ -79,7 +79,7 @@ function _overlap_outer!(x, D, b, r, p, q, eps2, maxsteps; zero_start=false)
     else
         _ocg_normal!(q, D, x)
     end
-    rr(_ocg_restart!, dims, P, R, B, Q)
+    _js_reduce!(b.f, rr, _ocg_restart!, dims, P, R, B, Q)
     r2 = only(JACC.to_host(_js_buffer(rr)))
     isfinite(r2) || error("non-finite initial overlap residual")
     r2 <= eps2 && return 0
@@ -92,7 +92,7 @@ function _overlap_outer!(x, D, b, r, p, q, eps2, maxsteps; zero_start=false)
     while it < maxsteps
         # A correction reduces the norm by 1e-4 or aims just below the final
         # absolute tolerance. Never accept a recursive residual on its own.
-        mixed = compact && D.jacc_mixed
+        mixed = compact && _uses_mixed_precision(D)
         target = mixed ? max(1e-8*r2, 0.64eps2) : eps2
         JACC.parallel_for(JACC.launch_spec(sync=false), 1, _ocg_reset!, s, flag, r2, target)
         failed = false
@@ -107,8 +107,8 @@ function _overlap_outer!(x, D, b, r, p, q, eps2, maxsteps; zero_start=false)
                 _ocg_normal!(q, D, p)
             end
             it += 1
-            pap(_cg_real_dot, dims, P, Q)
-            rr(_ocg_step!, dims, s, X, P, Q, R, _js_buffer(pap), flag)
+            _js_reduce!(b.f, pap, _cg_real_dot, dims, P, Q)
+            _js_reduce!(b.f, rr, _ocg_step!, dims, s, X, P, Q, R, _js_buffer(pap), flag)
             JACC.parallel_for(JACC.launch_spec(sync=false), 1, _ocg_beta!, s,
                               _js_buffer(pap), _js_buffer(rr), flag, it)
             JACC.parallel_for(JACC.launch_spec(sync=false), n, _ocg_direction!, dims, s, R, P, flag)
@@ -120,7 +120,7 @@ function _overlap_outer!(x, D, b, r, p, q, eps2, maxsteps; zero_start=false)
         end
         _mark_halo_dirty!(x.f)
         _ocg_normal!(q, D, x)
-        rr(_ocg_restart!, dims, P, R, B, Q)
+        _js_reduce!(b.f, rr, _ocg_restart!, dims, P, R, B, Q)
         previous, r2 = r2, only(JACC.to_host(_js_buffer(rr)))
         isfinite(r2) || error("non-finite true overlap residual")
         if r2 <= eps2
@@ -140,7 +140,7 @@ end
 function cg(x::WilsonFermion_4D_MPILattice, A::_OverlapNormal, b::WilsonFermion_4D_MPILattice;
             eps=1e-10, maxsteps=1000, verbose=Verbose_print(2))
     D = A.dirac
-    D.jacc_outer || return invoke(cg, Tuple{Any,Any,Any}, x, A, b; eps, maxsteps, verbose)
+    _uses_outer_cg(D) || return invoke(cg, Tuple{Any,Any,Any}, x, A, b; eps, maxsteps, verbose)
     _with_wilson_temporary_fields(D._temporary_fermion_forCG, x === b ? 4 : 3) do fields
         r, p, q = fields
         rhs = b

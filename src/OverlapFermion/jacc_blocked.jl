@@ -1,9 +1,9 @@
-# Single rank, standard storage at the API. The Krylov basis and links have
+# Standard storage at the API. The Krylov basis and links have
 # site as their first index inside the solver. Every kernel is JACC portable.
 # The final residual of a block is the input to the next block. Slot 24
 # initially holds the RHS and is overwritten only after consuming slot 23.
 const _JB_LENGTH = 24
-struct _JACCBlock{V, M, C, I, R, S}
+struct _JACCBlock{V, M, C, I, R, S, F}
     p::V
     q::V
     b::V
@@ -17,21 +17,79 @@ struct _JACCBlock{V, M, C, I, R, S}
     dot::R
     norm::R
     partial::S
+    faces::F
 end
 
 function _jb_workspace(x, n, ::Type{T}=Float64) where {T<:Union{Float32,Float64}}
     f = x.f
-    all(isone, f.dims) && lattice_layout(f) isa StandardLayout && f.nw == 1 &&
+    lattice_layout(f) isa StandardLayout && f.nw == 1 &&
         all(z -> z == 1 || z == -1, f.phases) ||
-        throw(ArgumentError("blocked overlap requires one rank, standard layout, halo one, ±1 phases"))
+        throw(ArgumentError("blocked overlap requires standard layout, halo one, ±1 phases"))
     vol = prod(f.PN)
     nc = 12vol
     arr(d...) = JACC.array(Complex{T}, d...)
     dot = _js_reducer(Float64, vol)
     return _JACCBlock(arr(nc), arr(nc), arr(nc), arr(nc), arr(vol, 36),
         arr(nc, _JB_LENGTH), arr(nc, n), arr(nc, n-1), JACC.zeros(T, 3, _JB_LENGTH, n),
-        JACC.zeros(Int32, n), dot, _js_reducer(Float64, 12vol), JACC.array(Float64, vol))
+        JACC.zeros(Int32, n), dot, _js_reducer(Float64, 12vol), JACC.array(Float64, vol),
+        ntuple(d -> _jb_face(f, d, T), 4))
 end
+
+# Each split axis owns two incoming spinor faces and the backward link
+# from its lower neighbor. Only the received arrays enter the stencil.
+function _jb_face(f, d, ::Type{T}) where T
+    isone(f.dims[d]) && return nothing
+    n = prod(f.PN) ÷ f.PN[d]
+    buffers(allocate) = (send_minus=allocate(), recv_minus=allocate(),
+                         send_plus=allocate(), recv_plus=allocate())
+    device = buffers(() -> JACC.array(Complex{T}, 12n))
+    host = buffers(() -> Vector{Complex{T}}(undef, 12n))
+    return (; device, host, back=JACC.array(Complex{T}, n, 9))
+end
+
+@inline _jb_face_site(i, stride, n) = i + ((i-1) ÷ stride)*(n-1)*stride
+
+@inline function _jb_pack_face!(i, p, sm, sp, stride, n, v, count)
+    site = _jb_face_site(i, stride, n)
+    @inbounds for k in 0:11
+        sm[i+k*count] = p[site+k*v]
+        sp[i+k*count] = p[site+(n-1)*stride+k*v]
+    end
+    return nothing
+end
+
+@inline function _jb_back_link!(i, dim, U, back, stride, n, halo_stride, phase)
+    off = 9*(_jb_site(_jb_face_site(i, stride, n), dim) - halo_stride)
+    @inbounds for k in 1:9
+        back[i,k] = phase*U[off+k]
+    end
+    return nothing
+end
+
+# Reuse LatticeMatrices' communication policy (direct MPI or host staging).
+# The two Wilson hops require separate exchanges, including in mixed precision.
+function _jb_exchange!(bl, f, p)
+    stride = 1
+    v = prod(f.PN)
+    for d in 1:4
+        face = bl.faces[d]
+        n = f.PN[d]
+        if !isnothing(face)
+            dev = face.device
+            count = v ÷ n
+            JACC.parallel_for(JACC.launch_spec(sync=false), count, _jb_pack_face!, p,
+                              dev.send_minus, dev.send_plus, stride, n, v, count)
+            tags = (; send_minus=d, recv_minus=d+4, send_plus=d+4, recv_plus=d)
+            req = LatticeMatrices._post_packed_halo_exchange!(f, d, dev, face.host, tags)
+            LatticeMatrices._finish_packed_halo_exchange!(f, d, req, dev, face.host)
+        end
+        stride *= n
+    end
+    return nothing
+end
+
+_jb_received(::Nothing) = nothing
+_jb_received(face) = (face.device.recv_minus, face.device.recv_plus, face.back)
 
 # Convert core site i to the offset of that site in a field with one halo.
 @inline function _jb_site(i, ::Val{dims}) where dims
@@ -80,9 +138,9 @@ end
 
 # Reuse LatticeMatrices' projection, two-spin matrix-vector product and
 # reconstruction. A backwards hop reads the adjoint at the previous site.
-@inline function _jb_half(L, p, link, source, v, pm, mu, adj)
+@inline function _jb_half(L, p, link, source, v, pm, mu, adj, spin_stride=v)
     addr = LatticeMatrices._SiteAddress(link-1, v)
-    s = LatticeMatrices._WilsonSpinorSite(p, LatticeMatrices._SiteAddress(source-1, v))
+    s = LatticeMatrices._WilsonSpinorSite(p, LatticeMatrices._SiteAddress(source-1, spin_stride))
     p1 = LatticeMatrices._wilson_spin_pair(LatticeMatrices._wilson_half_project3(s, 1, (), pm, mu)...)
     p2 = LatticeMatrices._wilson_spin_pair(LatticeMatrices._wilson_half_project3(s, 2, (), pm, mu)...)
     p3 = LatticeMatrices._wilson_spin_pair(LatticeMatrices._wilson_half_project3(s, 3, (), pm, mu)...)
@@ -93,29 +151,39 @@ end
             LatticeMatrices._wilson_unpack_pair(c)...)
 end
 
-@inline function _jb_axis(acc, L, p, i, v, stride, n, ::Val{mu}, ::Val{pm}) where {mu, pm}
+@inline function _jb_axis(acc, L, p, i, v, stride, n, ::Val{mu}, ::Val{pm}, face) where {mu, pm}
     coord = ((Int32(i)-Int32(1))÷Int32(stride))%Int32(n)
     ip = i+stride-ifelse(coord == n-1, n*stride, 0)
     im = i-stride+ifelse(coord == 0, n*stride, 0)
     off = 9v*(mu-1)
-    f = _jb_half(L, p, off+i, ip, v, Val(pm), Val(mu), Val(false))
+    # Remove this direction's coordinate to index a packed face.
+    j = (i-1)%stride + ((i-1)÷(stride*n))*stride + 1
+    f = if !isnothing(face) && coord == n-1
+        _jb_half(L, face[2], off+i, j, v, Val(pm), Val(mu), Val(false), v÷n)
+    else
+        _jb_half(L, p, off+i, ip, v, Val(pm), Val(mu), Val(false))
+    end
     z = LatticeMatrices._wilson_reconstruct_add3(acc, f, Val(pm), Val(mu))
-    b = _jb_half(L, p, off+im, im, v, Val(-pm), Val(mu), Val(true))
+    b = if !isnothing(face) && coord == 0
+        _jb_half(face[3], face[1], j, j, v÷n, Val(-pm), Val(mu), Val(true))
+    else
+        _jb_half(L, p, off+im, im, v, Val(-pm), Val(mu), Val(true))
+    end
     return LatticeMatrices._wilson_reconstruct_add3(z, b, Val(-pm), Val(mu))
 end
 
-@inline function _jb_hop(i, ::Val{dims}, L, p, pm) where dims
+@inline function _jb_hop(i, ::Val{dims}, L, p, pm, faces) where dims
     nx, ny, nz, nt = dims
     v = nx*ny*nz*nt
     z = ntuple(_ -> zero(eltype(p)), Val(12))
-    z = _jb_axis(z, L, p, i, v, 1, nx, Val(1), pm)
-    z = _jb_axis(z, L, p, i, v, nx, ny, Val(2), pm)
-    z = _jb_axis(z, L, p, i, v, nx*ny, nz, Val(3), pm)
-    return _jb_axis(z, L, p, i, v, nx*ny*nz, nt, Val(4), pm)
+    z = _jb_axis(z, L, p, i, v, 1, nx, Val(1), pm, faces[1])
+    z = _jb_axis(z, L, p, i, v, nx, ny, Val(2), pm, faces[2])
+    z = _jb_axis(z, L, p, i, v, nx*ny, nz, Val(3), pm, faces[3])
+    return _jb_axis(z, L, p, i, v, nx*ny*nz, nt, Val(4), pm, faces[4])
 end
 
-@inline function _jb_forward!(i, dim, L, p, tmp, κ)
-    h = _jb_hop(i, dim, L, p, Val(-1))
+@inline function _jb_forward!(i, dim, L, p, tmp, κ, faces)
+    h = _jb_hop(i, dim, L, p, Val(-1), faces)
     v = size(L, 1)
     src = LatticeMatrices._WilsonSpinorSite(p, LatticeMatrices._SiteAddress(i-1, v))
     dst = LatticeMatrices._WilsonSpinorSite(tmp, LatticeMatrices._SiteAddress(i-1, v))
@@ -125,8 +193,8 @@ end
 
 # Write q only once. Consume each shifted component in the real dot product
 # while it is still in a register. h is ordered by colour, then spin.
-@inline function _jb_adjoint_dot!(i, dim, L, tmp, q, p, κ, shift, partial)
-    h = _jb_hop(i, dim, L, tmp, Val(1))
+@inline function _jb_adjoint_dot!(i, dim, L, tmp, q, p, κ, shift, partial, faces)
+    h = _jb_hop(i, dim, L, tmp, Val(1), faces)
     v = size(L, 1)
     z = 0.0
     Base.Cartesian.@nexprs 12 k -> begin
@@ -214,12 +282,24 @@ end
 end
 
 function _jb_pack_links!(bl, D, f, dim)
-    stride = 1
+    stride = halo_stride = 1
     v = prod(f.PN)
     for mu in 1:4
-        JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_link!, dim, D.U[mu].A, bl.links,
-                          mu, stride, f.PN[mu], real(f.phases[mu]))
-        stride*=f.PN[mu]
+        link = D.U[mu]
+        n = f.PN[mu]
+        phase = real(f.phases[mu])
+        right = f.coords[mu] == f.dims[mu]-1 ? phase : 1.0
+        JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_link!, dim, link.A, bl.links,
+                          mu, stride, n, right)
+        face = bl.faces[mu]
+        if !isnothing(face)
+            LatticeMatrices.ensure_halo!(link)
+            left = f.coords[mu] == 0 ? phase : 1.0
+            JACC.parallel_for(JACC.launch_spec(sync=false), v÷n, _jb_back_link!, dim,
+                              link.A, face.back, stride, n, halo_stride, left)
+        end
+        stride *= n
+        halo_stride *= n+2
     end
 end
 
@@ -250,14 +330,17 @@ function _jb_iterate!(bl, ws, rhs, dim, v, kappa, shifts, tol2, maxsteps, b2, pr
     JACC.parallel_for(JACC.launch_spec(sync=false), 1, _js_start!, s, c, b2, ws.status)
     JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_input!, dim, v, layout_storage(rhs), bl.b, bl.p, bl.hist)
     target = prediction[]
+    faces = map(_jb_received, bl.faces)
     for it in 1:maxsteps
         t = mod1(it, _JB_LENGTH)
         prev = t == 1 ? _JB_LENGTH : t-1
-        JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_forward!, dim, bl.links, bl.p, bl.tmp, κ)
+        _jb_exchange!(bl, rhs.f, bl.p)
+        JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_forward!, dim, bl.links, bl.p, bl.tmp, κ, faces)
+        _jb_exchange!(bl, rhs.f, bl.tmp)
         JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_adjoint_dot!, dim, bl.links,
-                          bl.tmp, bl.q, bl.p, κ, seed, bl.partial)
-        bl.dot(_jb_partial, bl.partial)
-        bl.norm(_jb_seed!, bl.x, bl.hist, bl.p, bl.q, s, pap, it == 1, t, prev)
+                          bl.tmp, bl.q, bl.p, κ, seed, bl.partial, faces)
+        _js_reduce!(rhs.f, bl.dot, _jb_partial, bl.partial)
+        _js_reduce!(rhs.f, bl.norm, _jb_seed!, bl.x, bl.hist, bl.p, bl.q, s, pap, it == 1, t, prev)
         JACC.parallel_for(JACC.launch_spec(sync=false), 1, _jb_coeff!, s, c, ws.shifts, pap, _js_buffer(bl.norm),
                           tol2, n, ws.status, it, t, bl.coeff, bl.last)
         JACC.parallel_for(JACC.launch_spec(sync=false), 12v, _jb_direction!, bl.p, bl.hist, t, s)

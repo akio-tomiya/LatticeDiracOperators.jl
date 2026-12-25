@@ -16,16 +16,15 @@ function check_outer()
     params = Dict{String,Any}("Dirac_operator"=>"Overlap", "M"=>-1.0, "mass"=>0.9,
         "lower_bound"=>0.1, "upper_bound"=>3.0, "number_of_poles"=>5,
         "sign_tolerance"=>1e-13, "tolerance"=>1e-9, "verbose_level"=>0)
-    ref = Dirac_operator(U,b,merge(params,Dict("jacc_blocked"=>true)))
-    @test !ref.jacc_outer && !ref.jacc_mixed
-    @test_throws ArgumentError Dirac_operator(U,b,merge(params,Dict("jacc_mixed"=>1)))
+    ref = Dirac_operator(U,b,merge(params,Dict("overlap_solver"=>"blocked_multi_shift_cg")))
+    @test ref.overlap_solver == :blocked_multi_shift_cg
+    @test_throws ArgumentError Dirac_operator(U,b,merge(params,Dict("overlap_solver"=>1)))
     x, r, expected = zero(b), similar(b), zero(b)
     solve_DinvX!(expected,ref'*ref,b)
-    for option in ("jacc_outer","jacc_mixed")
-        D = Dirac_operator(U,b,merge(params,Dict(option=>true)))
-        @test D.jacc_outer && D.jacc_blocked
-        @test D.jacc_mixed == (option == "jacc_mixed")
-        @test D(U).jacc_mixed == D.jacc_mixed && D(U).jacc_outer
+    for option in (:fused_outer_cg,:mixed_precision_cg)
+        D = Dirac_operator(U,b,merge(params,Dict("overlap_solver"=>option)))
+        @test D.overlap_solver == option
+        @test D(U).overlap_solver == option
         A = D'*D
         clear_fermion!(x; sethalo=true)
         solve_DinvX!(x,A,b)
@@ -34,9 +33,9 @@ function check_outer()
         @test flat(x) ≈ flat(expected) rtol=2e-10
         mul!(r,ref'*ref,x)
         @test norm(flat(r)-input) <= 1e-9
-        @test (D.work.correction.block !== D.work.block) == D.jacc_mixed
+        @test (D.work.correction.block !== D.work.block) == (option == :mixed_precision_cg)
         @test D.work.correction.predicted[] > 0
-        if D.jacc_mixed
+        if (option == :mixed_precision_cg)
             @test eltype(D.work.correction.block.p) === ComplexF32
         end
         # A converged initial guess must survive even a one-step limit.
@@ -57,7 +56,7 @@ function check_outer()
     end
 
     # Replace links in place and add a verified mode after first use.
-    D = Dirac_operator(U,b,merge(params,Dict("jacc_mixed"=>true)))
+    D = Dirac_operator(U,b,merge(params,Dict("overlap_solver"=>"mixed_precision_cg")))
     solve_DinvX!(zero(b),D'*D,b)
     V = gauge_configuration(dims; halo=1, process_grid=(1,1,1,1),
         comm=LDO_TEST_COMM, start=:cold, verbose=0)
