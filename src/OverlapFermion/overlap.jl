@@ -46,11 +46,13 @@ end
 include("jacc_shifts.jl")
 include("jacc_projection.jl")
 include("jacc_blocked.jl")
+include("jacc_mixed.jl")
 
 struct _OverlapWork{F}
     shifted::Union{Nothing,_JACCShifts}
     projection::Union{Nothing,_JACCProjection}
     block::Union{Nothing,_JACCBlock}
+    correction::Union{Nothing,_JACCCorrection}
     rhs::F
     result::F
     solutions::Vector{F}
@@ -62,11 +64,12 @@ function _OverlapWork(D, x)
     ws = D.jacc_shifted ? _jacc_shifts(x, shifts) : nothing
     pr = D.jacc_projected ? _jacc_projection(x, length(D.modes)) : nothing
     block = D.jacc_blocked ? _jb_workspace(x, n) : nothing
+    correction = D.jacc_outer ? _jacc_correction(x, D, block) : nothing
     # The seed reuses p. In the blocked solver the other directions live
     # in the compact matrix and the per-pole residual repair uses only p.
     p = similar(x)
     directions = isnothing(block) ? [j == 1 ? p : similar(x) for j in 1:n] : [p]
-    return _OverlapWork(ws, pr, block, similar(x), similar(x),
+    return _OverlapWork(ws, pr, block, correction, similar(x), similar(x),
         [similar(x) for _ in 1:n], (similar(x), p, similar(x), directions))
 end
 
@@ -87,6 +90,9 @@ also enables device-resident projection and adaptive polling and implies
 "jacc_shifted"=>true. The optional "jacc_blocked"=>true implies both flags
 and uses contiguous site indices, delayed shifted updates and a fused
 adjoint/shift/dot product. It requires ±1 phases and additional scratch.
+"jacc_outer"=>true adds device-resident CG for D' * D and the two-flavor
+action. "jacc_mixed"=>true also uses mixed-precision corrections with a
+full-precision true residual check. Both imply "jacc_blocked"=>true.
 All paths evaluate the same rational function. Unsupported configurations
 use the original solver. The jacc_* fields show the effective choices.
 """
@@ -100,6 +106,8 @@ mutable struct OverlapDiracOperator{W,F} <: Dirac_operator{4}
     jacc_shifted::Bool
     jacc_projected::Bool
     jacc_blocked::Bool
+    jacc_outer::Bool
+    jacc_mixed::Bool
     work::Union{Nothing,_OverlapWork{F}}
     modes::Vector{F}
     values::Vector{Float64}
@@ -117,11 +125,13 @@ end
 # The compact stencil reads the raw, halo-padded storage of the links.
 # Check that layout separately since spinors can override the gauge layout.
 function _overlap_jacc_options(U, x, p)
-    keys = ("jacc_shifted", "jacc_projected", "jacc_blocked")
+    keys = ("jacc_shifted", "jacc_projected", "jacc_blocked", "jacc_outer", "jacc_mixed")
     flags = map(key -> get(p, key, false), keys)
     all(flag -> flag isa Bool, flags) || throw(ArgumentError("overlap JACC options must be Bool"))
-    shifted, projected, blocked = flags
-    original = (false, false, false)
+    _, projected, blocked, outer, mixed = flags
+    outer |= mixed
+    blocked |= outer
+    original = (false, false, false, false, false)
     any(flags) || return original
     f = x.f
     pkgversion(JACC) >= v"1.5.1" && isdefined(JACC, :reducer) &&
@@ -136,7 +146,7 @@ function _overlap_jacc_options(U, x, p)
         all(u -> lattice_layout(u.U) isa StandardLayout && u.U.nw == 1 &&
             u.U.PN == f.PN && eltype(u.U.A) === ComplexF64, U) || return original
     end
-    return (true, projected || blocked, blocked)
+    return (true, projected || blocked, blocked, outer, mixed)
 end
 
 function _overlap_operator(U, x, p)
@@ -173,7 +183,8 @@ end
 
 function (D::OverlapDiracOperator{W,F})(U) where {W,F}
     return OverlapDiracOperator(D.kernel(U), D.M, D.mass, D.rational,
-        D.sign_tolerance, D.sign_maxiter, D.jacc_shifted, D.jacc_projected, D.jacc_blocked, nothing, F[], Float64[],
+        D.sign_tolerance, D.sign_maxiter, D.jacc_shifted, D.jacc_projected, D.jacc_blocked,
+        D.jacc_outer, D.jacc_mixed, nothing, F[], Float64[],
         D._temporary_fermi, D._temporary_fermion_forCG, D.boundarycondition,
         D.eps_CG, D.MaxCGstep, D.method_CG, D.verbose_print)
 end
@@ -433,3 +444,5 @@ function overlap_lowmodes(D::OverlapDiracOperator{W,F}; threshold=D.rational.low
     end
     return (; values, vectors, residuals)
 end
+
+include("jacc_outer.jl")

@@ -1,6 +1,6 @@
 # LatticeDiracOperators
 
-Version 1.3.2 adds optional JACC optimizations for double-precision overlap fermions on CPUs and GPUs. See [changes.md](changes.md#v132).
+Version 1.3.2 accelerates overlap products and adds optional mixed-precision CG solves on CPUs and GPUs. See [changes.md](changes.md#v132).
 
 [![CI](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/akio-tomiya/LatticeDiracOperators.jl/actions/workflows/CI.yml)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://akio-tomiya.github.io/LatticeDiracOperators.jl/dev/)

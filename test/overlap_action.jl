@@ -30,7 +30,7 @@ function check_derivative(provider, U, mu, T)
     @test isapprox(prediction, fd; rtol=2e-6, atol=1e-8)
 end
 
-function check_actions(; blocked=false)
+function check_actions(; option=nothing)
     grid = (1,1,1,ldo_test_comm_size())
     U = gauge_configuration((2,2,2,2*grid[4]); halo=1, process_grid=grid,
         comm=LDO_TEST_COMM, start=:hot, seed=31, verbose=0)
@@ -38,9 +38,10 @@ function check_actions(; blocked=false)
     pars = Dict{String,Any}("Dirac_operator"=>"Overlap", "M"=>-1., "mass"=>0.9,
         "number_of_poles"=>5, "lower_bound"=>0.1, "upper_bound"=>3.,
         "sign_tolerance"=>1e-13, "eps_CG"=>1e-21, "verbose_level"=>0)
-    pars["jacc_blocked"] = blocked
+    isnothing(option) || (pars[option] = true)
     D = Dirac_operator(U, noise, pars)
-    @test D.jacc_blocked == blocked
+    @test D.jacc_blocked == !isnothing(option)
+    @test D.jacc_mixed == (option == "jacc_mixed")
     @test_throws ArgumentError FermiAction(D, Dict("Nf"=>1))
     @test_throws ArgumentError TopologyFixingAction(D; mu=0)
     @test_throws ArgumentError TopologyFixingAction(D; tolerance=Inf)
@@ -83,7 +84,8 @@ end
 @testset "Fixed topology and overlap MD on $(JACC.backend)" begin
     check_actions()
     if ldo_test_comm_size() == 1 && pkgversion(JACC) >= v"1.5.1"
-        check_actions(; blocked=true)
+        check_actions(; option="jacc_blocked")
+        check_actions(; option="jacc_mixed")
     end
 end
 end

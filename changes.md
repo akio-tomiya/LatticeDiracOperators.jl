@@ -2,7 +2,7 @@
 
 ## v1.3.2
 
-- Add three cumulative options for the double-precision overlap operator.
+- Add five cumulative JACC options for the overlap operator.
   The default solver and the rational approximation are unchanged.
   - `"jacc_shifted" => true` keeps the CG scalars and convergence masks
     on the field's device and shares residual reads across four shifts.
@@ -13,18 +13,29 @@
     adjoint Wilson product with the shift and inner product, and updates
     pairs of shifted solutions from up to 24 stored residuals at a time.
     This option uses additional memory.
-- Check the true residual of every pole and correct individual solutions
-  when needed. Rebuild the workspace when shifts change and repack links
-  on each blocked solve.
+  - `"jacc_outer" => true` keeps outer CG coefficients on the device and
+    combines vector updates with the residual norm reduction. During CG,
+    it sums the packed pole solutions directly without per-pole repairs.
+  - `"jacc_mixed" => true` uses single-precision Wilson products and shifted
+    vectors in correction solves. It recomputes the true residual with the
+    original operator and switches to full precision if progress stalls.
+- Both outer CG options apply to `solve_DinvX!(x, D' * D, b)` and the
+  two-flavor overlap action. Direct BiCG and BiCGStab solves are unchanged.
+  The final check uses the existing squared absolute threshold `eps_CG`.
+- Check the true residual of every pole in public products and in the
+  final verification of each outer solve. Correct individual solutions
+  when needed, refresh workspaces when shifts change and repack the
+  correction links for each outer solve.
 - These options require JACC 1.5.1 or later, single-rank SU(3) fields
   with a one-site halo and double precision. Projection and blocking use
   standard spinor storage. Blocking also requires standard links with a
   one-site halo and boundary phases of ±1. Unsupported layouts and
   multi-rank runs retain the original solver.
 - Add CPU and GPU regression tests for shifted systems, exact low modes,
-  forces and reversibility, plus MPI fallback tests. See
-  [the overlap guide](docs/src/overlap.md#optional-jacc-optimizations)
-  and [the benchmark](benchmark/overlap_jacc.jl).
+  outer solves, forces and reversibility, plus MPI fallback tests. See
+  [the overlap guide](docs/src/overlap.md#optional-jacc-optimizations) and
+  the benchmarks for [products](benchmark/overlap_jacc.jl) and
+  [normal equations](benchmark/overlap_outer.jl).
 
 ## v1.3.1
 

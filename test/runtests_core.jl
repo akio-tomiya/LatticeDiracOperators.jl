@@ -25,6 +25,7 @@ using Test
         "shiftedcg.jl",
         "overlap.jl",
         "overlap_jacc.jl",
+        "overlap_outer.jl",
         "overlap_action.jl",
         "overlap_packed_action.jl",
         "sakurai_sugiura_generalfermion.jl",

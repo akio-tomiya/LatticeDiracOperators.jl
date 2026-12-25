@@ -19,17 +19,17 @@ struct _JACCBlock{V, M, C, I, R, S}
     partial::S
 end
 
-function _jb_workspace(x, n)
+function _jb_workspace(x, n, ::Type{T}=Float64) where {T<:Union{Float32,Float64}}
     f = x.f
     all(isone, f.dims) && lattice_layout(f) isa StandardLayout && f.nw == 1 &&
         all(z -> z == 1 || z == -1, f.phases) ||
         throw(ArgumentError("blocked overlap requires one rank, standard layout, halo one, ±1 phases"))
     vol = prod(f.PN)
     nc = 12vol
-    arr(d...) = JACC.array(ComplexF64, d...)
+    arr(d...) = JACC.array(Complex{T}, d...)
     dot = _js_reducer(Float64, vol)
     return _JACCBlock(arr(nc), arr(nc), arr(nc), arr(nc), arr(vol, 36),
-        arr(nc, _JB_LENGTH), arr(nc, n), arr(nc, n-1), JACC.zeros(Float64, 3, _JB_LENGTH, n),
+        arr(nc, _JB_LENGTH), arr(nc, n), arr(nc, n-1), JACC.zeros(T, 3, _JB_LENGTH, n),
         JACC.zeros(Int32, n), dot, _js_reducer(Float64, 12vol), JACC.array(Float64, vol))
 end
 
@@ -68,6 +68,16 @@ end
     return nothing
 end
 
+# Start the pair accumulator in the precision of the packed links.
+@inline _jb_pair_dot(a::ComplexF64, b, c, h1, h2, h3) =
+    LatticeMatrices._wilson_pair_dot(a, b, c, h1, h2, h3)
+@inline function _jb_pair_dot(a::ComplexF32, b, c, h1, h2, h3)
+    z = LatticeMatrices._wilson_spin_pair(zero(a), zero(a))
+    z = LatticeMatrices._wilson_pair_muladd(a, h1, z)
+    z = LatticeMatrices._wilson_pair_muladd(b, h2, z)
+    return LatticeMatrices._wilson_pair_muladd(c, h3, z)
+end
+
 # Reuse LatticeMatrices' projection, two-spin matrix-vector product and
 # reconstruction. A backwards hop reads the adjoint at the previous site.
 @inline function _jb_half(L, p, link, source, v, pm, mu, adj)
@@ -76,9 +86,9 @@ end
     p1 = LatticeMatrices._wilson_spin_pair(LatticeMatrices._wilson_half_project3(s, 1, (), pm, mu)...)
     p2 = LatticeMatrices._wilson_spin_pair(LatticeMatrices._wilson_half_project3(s, 2, (), pm, mu)...)
     p3 = LatticeMatrices._wilson_spin_pair(LatticeMatrices._wilson_half_project3(s, 3, (), pm, mu)...)
-    a = LatticeMatrices._wilson_pair_dot(LatticeMatrices._wilson_link_row3(L, addr, 1, adj)..., p1, p2, p3)
-    b = LatticeMatrices._wilson_pair_dot(LatticeMatrices._wilson_link_row3(L, addr, 2, adj)..., p1, p2, p3)
-    c = LatticeMatrices._wilson_pair_dot(LatticeMatrices._wilson_link_row3(L, addr, 3, adj)..., p1, p2, p3)
+    a = _jb_pair_dot(LatticeMatrices._wilson_link_row3(L, addr, 1, adj)..., p1, p2, p3)
+    b = _jb_pair_dot(LatticeMatrices._wilson_link_row3(L, addr, 2, adj)..., p1, p2, p3)
+    c = _jb_pair_dot(LatticeMatrices._wilson_link_row3(L, addr, 3, adj)..., p1, p2, p3)
     return (LatticeMatrices._wilson_unpack_pair(a)..., LatticeMatrices._wilson_unpack_pair(b)...,
             LatticeMatrices._wilson_unpack_pair(c)...)
 end
@@ -97,7 +107,7 @@ end
 @inline function _jb_hop(i, ::Val{dims}, L, p, pm) where dims
     nx, ny, nz, nt = dims
     v = nx*ny*nz*nt
-    z = ntuple(_ -> zero(ComplexF64), Val(12))
+    z = ntuple(_ -> zero(eltype(p)), Val(12))
     z = _jb_axis(z, L, p, i, v, 1, nx, Val(1), pm)
     z = _jb_axis(z, L, p, i, v, nx, ny, Val(2), pm)
     z = _jb_axis(z, L, p, i, v, nx*ny, nz, Val(3), pm)
@@ -136,11 +146,11 @@ end
 
 @inline function _jb_seed!(i, x, h, p, q, s, pap, firststep, t, prev)
     @inbounds if iszero(s[4]) && pap[1]>0
-        a = s[1]/pap[1]
+        a = real(eltype(p))(s[1]/pap[1])
         x[i, 1] = firststep ? a*p[i] : muladd(a, p[i], x[i, 1])
         r = muladd(-a, q[i], h[i, prev])
         h[i, t] = r
-        return abs2(r)
+        return Float64(abs2(r))
     end
     return 0.0
 end
@@ -163,7 +173,7 @@ end
 
 @inline function _jb_direction!(i, p, h, t, s)
     @inbounds if iszero(s[4])
-        p[i] = muladd(s[3], p[i], h[i, t])
+        p[i] = muladd(real(eltype(p))(s[3]), p[i], h[i, t])
     end
     return nothing
 end
@@ -175,7 +185,7 @@ end
         m = last[k]
         l = k<size(x, 2) ? last[k+1] : Int32(0)
         m+l == 0 && return nothing
-        z = zero(ComplexF64)
+        z = zero(eltype(x))
         a = firstblock || m == 0 ? z : x[i, k]
         p = m == 0 ? z : firstblock ? b[i] : d[i, k-1]
         y = firstblock || l == 0 ? z : x[i, k+1]
@@ -218,19 +228,34 @@ function _jb_loop!(bl, ws, A, rhs, xs, shifts, tol2, maxsteps, b2, prediction)
     D = A.dirac.D
     dim = Val(Int32.(f.PN))
     v = prod(f.PN)
-    n = length(xs)
+    _jb_pack_links!(bl, D, f, dim)
+    status = _jb_iterate!(bl, ws, rhs, dim, v, D.κ, shifts, tol2, maxsteps, b2, prediction)
+    status === :zero && return status
+    status === :breakdown && error("blocked shifted CG breakdown")
+    # Even after an iteration limit the full solve checks and repairs each pole.
+    for k in eachindex(xs)
+        JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_unpack!, dim, v, bl.x, k, layout_storage(xs[k]))
+    end
+    return nothing
+end
+
+# The outer solver consumes compact solutions directly during iteration.
+# The full product unpacks them and verifies the individual pole residuals.
+function _jb_iterate!(bl, ws, rhs, dim, v, kappa, shifts, tol2, maxsteps, b2, prediction)
+    n = length(shifts)
     s, c = ws.state, ws.coeff
     pap = _js_buffer(bl.dot)
-    _jb_pack_links!(bl, D, f, dim)
+    T = real(eltype(bl.p))
+    κ, seed = T(kappa), T(first(shifts))
     JACC.parallel_for(JACC.launch_spec(sync=false), 1, _js_start!, s, c, b2, ws.status)
     JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_input!, dim, v, layout_storage(rhs), bl.b, bl.p, bl.hist)
     target = prediction[]
     for it in 1:maxsteps
         t = mod1(it, _JB_LENGTH)
         prev = t == 1 ? _JB_LENGTH : t-1
-        JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_forward!, dim, bl.links, bl.p, bl.tmp, D.κ)
+        JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_forward!, dim, bl.links, bl.p, bl.tmp, κ)
         JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_adjoint_dot!, dim, bl.links,
-                          bl.tmp, bl.q, bl.p, D.κ, first(shifts), bl.partial)
+                          bl.tmp, bl.q, bl.p, κ, seed, bl.partial)
         bl.dot(_jb_partial, bl.partial)
         bl.norm(_jb_seed!, bl.x, bl.hist, bl.p, bl.q, s, pap, it == 1, t, prev)
         JACC.parallel_for(JACC.launch_spec(sync=false), 1, _jb_coeff!, s, c, ws.shifts, pap, _js_buffer(bl.norm),
@@ -239,7 +264,7 @@ function _jb_loop!(bl, ws, A, rhs, xs, shifts, tol2, maxsteps, b2, prediction)
         done = false
         if _js_poll(it, target, maxsteps)
             status = only(JACC.to_host(ws.status))
-            status == -1 && error("blocked shifted CG breakdown")
+            status == -1 && return :breakdown
             status == -2 && return :zero
             if status < -2
                 prediction[] = -Int(status)-2
@@ -252,10 +277,7 @@ function _jb_loop!(bl, ws, A, rhs, xs, shifts, tol2, maxsteps, b2, prediction)
                                   bl.hist, bl.coeff, bl.last, it <= _JB_LENGTH)
             end
         end
-        done && break
+        done && return :converged
     end
-    for k in eachindex(xs)
-        JACC.parallel_for(JACC.launch_spec(sync=false), v, _jb_unpack!, dim, v, bl.x, k, layout_storage(xs[k]))
-    end
-    return nothing
+    return :limit
 end

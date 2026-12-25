@@ -124,6 +124,8 @@ function check_fallback()
         gauss_distribution_fermion!(b;seed = 51)
         D = Dirac_operator(U, b, merge(params, Dict("jacc_blocked" => true)))
         @test !D.jacc_blocked && !D.jacc_projected && !D.jacc_shifted
+        mixed = Dirac_operator(U, b, merge(params, Dict("jacc_mixed" => true)))
+        @test !mixed.jacc_mixed && !mixed.jacc_outer && !mixed.jacc_blocked
         old = Dirac_operator(U, b, params)
         y, z = similar(b), similar(b)
         mul!(y, D, b)

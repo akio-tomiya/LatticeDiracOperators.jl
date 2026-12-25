@@ -78,8 +78,8 @@ outside the specified interval or an insufficient number of poles.
 
 ## Optional JACC optimizations
 
-Use the fields and parameters from the example above to enable all three
-optimizations on the selected JACC backend.
+Use the fields and parameters from the example above to enable the three
+product optimizations on the selected JACC backend.
 
 ```julia
 fast = Dirac_operator(U, b, merge(p, Dict("jacc_blocked" => true)))
@@ -96,8 +96,10 @@ options.
 | `jacc_shifted` | Keep shifted CG coefficients and masks on the device, share a residual read across four poles and poll status every 12 iterations. |
 | `jacc_projected` | Compute projection amplitudes and the stopping threshold on the device. Use the previous iteration count to schedule status reads, even without low modes. |
 | `jacc_blocked` | Repack links on each solve, use contiguous site storage, fuse the adjoint Wilson product with the shift and inner product, and replay pairs of shifted updates in blocks of 24 iterations. |
+| `jacc_outer` | Keep the outer CG coefficients on the device and reduce the residual norm while updating the solution and residual. |
+| `jacc_mixed` | Apply iterative refinement using single-precision Wilson products and shifted vectors in the correction solves. |
 
-All three paths stop updating converged solutions and check the true
+Public products stop updating converged solutions and check the true
 residual of each pole. Blocking stores 24 residual spinors in addition
 to compact links and work vectors. Try `jacc_projected` if memory is tight.
 
@@ -112,6 +114,45 @@ environment to compare seven applications on a hot 16³ × 32 lattice.
 Append `projected` to use a periodic cold lattice with three exact modes.
 The benchmark reports relative output differences, the largest true
 relative residual over all poles and synchronized timings after warmup.
+
+### Outer CG and mixed precision
+
+Use `jacc_outer` or `jacc_mixed` for the normal equations and the solves
+inside the two-flavor overlap action. Both include `jacc_blocked`.
+The direct solve `solve_DinvX!(x, D, b)` keeps its BiCG or BiCGStab method.
+
+```julia
+Dfast = Dirac_operator(U, b, merge(p, Dict("jacc_mixed" => true)))
+@show Dfast.jacc_outer Dfast.jacc_mixed
+x = zero(b)
+A = Dfast' * Dfast
+solve_DinvX!(x, A, b)
+mul!(z, A, x)
+axpby!(-1, b, 1, z)
+@show sqrt(real(dot(z,z))) sqrt(Dfast.eps_CG)
+sea = FermiAction(Dfast, Dict("Nf" => 2))
+```
+
+The outer CG uses the supplied initial guess. During iteration, it sums
+the compact pole solutions directly and skips per-pole residual repairs.
+Before accepting a solution it recomputes the true residual with the
+public products, including all pole checks, and enforces the absolute
+tolerance `sqrt(eps_CG)`. It restarts from that residual if necessary.
+The iteration limit applies across all corrections. The action starts
+each solve from zero.
+
+With `jacc_outer`, the compact products use the original sign tolerance.
+With `jacc_mixed`, the correction solves use the same poles and an inner
+relative target of 2e-6. The outer vectors, low-mode projection, true
+residual checks, action and force evaluation retain double precision.
+If a correction fails or stalls, the solver restarts with full-precision
+products. The additional compact single-precision workspace includes
+another 24 residual spinors. Its links are refreshed at every solve.
+
+Run `benchmark/overlap_outer.jl 16 3` in the same environment to time
+the normal solves with `jacc_blocked`, `jacc_outer` and `jacc_mixed`.
+The benchmark checks each solution against the same full-precision
+operator and reports the difference from the blocked reference solution.
 
 ## Project low modes
 

@@ -20,6 +20,7 @@ import LatticeMatrices
     include("shiftedcg.jl")
     include("overlap.jl")
     include("overlap_jacc.jl")
+    include("overlap_outer.jl")
     include("overlap_action.jl")
     include("overlap_packed_action.jl")
     include("sakurai_sugiura_generalfermion.jl")
